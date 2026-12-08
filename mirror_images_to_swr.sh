@@ -1,0 +1,95 @@
+#!/bin/bash
+# Mirror PacVar pipeline images to Huawei SWR (Lidya fork).
+# Uses crane for reliable registry-to-registry copy (no Docker daemon quirks).
+#
+# Prerequisites:
+#   docker login swr.tr-west-1.myhuaweicloud.com -u <org>@<ak> -p <login_key>
+#   (crane reads credentials from ~/.docker/config.json)
+#
+# Usage:
+#   bash mirror_images_to_swr.sh
+#
+# The target name is the last path element of the source image with the same tag;
+# the k8s profile in nextflow.config references exactly these names. When a module's
+# container changes, update both lists.
+
+set -euo pipefail
+
+SWR_REGISTRY="swr.tr-west-1.myhuaweicloud.com/lidyagenomics"
+
+# Install crane if not present
+if ! command -v crane &>/dev/null; then
+    echo "Installing crane..."
+    curl -sL "https://github.com/google/go-containerregistry/releases/latest/download/go-containerregistry_Linux_x86_64.tar.gz" | tar -xz -C /tmp crane
+    CRANE="/tmp/crane"
+else
+    CRANE="crane"
+fi
+
+# All container images used by pacvar 1.2.0 + the Lidya QC modules.
+# Images for steps that are off by default (VEP, Fiber-seq, GATK, HiFiCNV, LIMA,
+# pbmerge) are mirrored too, so turning them on never fails on an image pull.
+IMAGES=(
+    # alignment, sorting
+    "community.wave.seqera.io/library/pbmm2:26.2.0--37598eea709c00f6"
+    "community.wave.seqera.io/library/htslib_samtools:1.23.1--5b6bb4ede7e612e5"
+    "quay.io/biocontainers/lima:2.12.0--h9ee0642_1"
+    "quay.io/biocontainers/pbtk:3.1.1--h9ee0642_0"
+    # small variants
+    "docker.io/google/deepvariant:1.10.0"
+    "community.wave.seqera.io/library/gatk4_gcnvkernel:edb12e4f0bf02cd3"
+    # structural variants and copy number
+    "community.wave.seqera.io/library/sawfish:2.2.0--430c21f2b465b4f7"
+    "community.wave.seqera.io/library/pbsv:2.11.0--c85e7f17330a07c9"
+    "community.wave.seqera.io/library/hificnv:1.0.1--b7e433ac6789e2d2"
+    # phasing, methylation, repeats, fiber-seq
+    "community.wave.seqera.io/library/hiphase:1.6.0--f83f7bc3314ef63b"
+    "quay.io/biocontainers/pb-cpg-tools:3.0.0--h9ee0642_0"
+    "quay.io/biocontainers/trgt:5.0.0--h9ee0642_0"
+    "quay.io/biocontainers/fibertools-rs:0.7.1--h3b373d1_0"
+    # annotation
+    "community.wave.seqera.io/library/ensembl-vep_perl-math-cdf:1e13f65f931a6954"
+    # VCF handling
+    "community.wave.seqera.io/library/bcftools_htslib:1.23.1--9f08ec665533d64a"
+    "community.wave.seqera.io/library/htslib:1.21--ff8e28a189fbecaa"
+    "quay.io/biocontainers/bcftools:1.20--h8b25389_0"
+    "quay.io/nf-core/ubuntu:22.04"
+    # QC
+    "community.wave.seqera.io/library/fastqc:0.13.0--b342db7b694c9af4"
+    "community.wave.seqera.io/library/multiqc:1.35--c17fb751507e9dfc"
+    "quay.io/biocontainers/samtools:1.21--h50ea8bc_0"
+    "quay.io/biocontainers/mosdepth:0.3.8--hd299d5a_0"
+    "community.wave.seqera.io/library/coreutils_grep_gzip_lbzip2_pruned:838ba80435a629f8"
+)
+
+for SOURCE in "${IMAGES[@]}"; do
+    # e.g. "quay.io/biocontainers/trgt:5.0.0--h9ee0642_0" -> "trgt" and "5.0.0--h9ee0642_0"
+    IMAGE_WITH_TAG="${SOURCE##*/}"
+    IMAGE_NAME="${IMAGE_WITH_TAG%%:*}"
+    TAG="${IMAGE_WITH_TAG#*:}"
+
+    TARGET="${SWR_REGISTRY}/${IMAGE_NAME}:${TAG}"
+
+    if "${CRANE}" manifest "${TARGET}" > /dev/null 2>&1; then
+        echo "Already in SWR: ${IMAGE_NAME}:${TAG}"
+        continue
+    fi
+
+    echo "============================================"
+    echo "Mirroring: ${SOURCE}"
+    echo "       To: ${TARGET}"
+    echo "============================================"
+
+    "${CRANE}" copy --platform linux/amd64 "${SOURCE}" "${TARGET}"
+
+    if "${CRANE}" manifest "${TARGET}" > /dev/null 2>&1; then
+        echo "Verified: ${IMAGE_NAME}:${TAG}"
+    else
+        echo "ERROR: Verification failed for ${IMAGE_NAME}:${TAG}"
+        exit 1
+    fi
+
+    echo ""
+done
+
+echo "All images mirrored successfully!"
