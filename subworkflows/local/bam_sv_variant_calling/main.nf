@@ -4,7 +4,8 @@ include { PBSV_CALL         } from '../../../modules/nf-core/pbsv/call/main'
 include { SAWFISH_DISCOVER  } from '../../../modules/nf-core/sawfish/discover/main'
 include { SAWFISH_JOINTCALL } from '../../../modules/nf-core/sawfish/jointcall/main'
 include { BCFTOOLS_INDEX    } from '../../../modules/nf-core/bcftools/index/main'
-include { TABIX_BGZIP       } from '../../../modules/nf-core/tabix/bgzip/main'
+include { BCFTOOLS_VIEW     } from '../../../modules/nf-core/bcftools/view/main'
+include { VCF_STRIP_NUL     } from '../../../modules/local/vcf_strip_nul/main'
 
 
 workflow BAM_SV_VARIANT_CALLING {
@@ -19,8 +20,9 @@ workflow BAM_SV_VARIANT_CALLING {
 
 
     main:
-    ch_versions = channel.empty()
-    vcf_ch  = channel.empty()
+    ch_versions   = channel.empty()
+    vcf_ch        = channel.empty()
+    ch_raw_sv_vcf = channel.empty()
 
     // Validate sv_caller parameter
     if (!(params.sv_caller in ['pbsv', 'sawfish'])) {
@@ -32,15 +34,14 @@ workflow BAM_SV_VARIANT_CALLING {
         PBSV_DISCOVER(sorted_bam, fasta)
         PBSV_CALL(PBSV_DISCOVER.out.svsig, fasta)
 
-        //zip and index
-        TABIX_BGZIP(PBSV_CALL.out.vcf)
-        BCFTOOLS_INDEX(TABIX_BGZIP.out.output)
-
-        vcf_ch = TABIX_BGZIP.out.output.join(BCFTOOLS_INDEX.out.index)
+        // Lidya: pbsv can write a NUL byte into a record, which breaks every bcftools
+        // step after it; strip those before the shared filter below.
+        VCF_STRIP_NUL(PBSV_CALL.out.vcf)
+        ch_raw_sv_vcf = VCF_STRIP_NUL.out.vcf
 
         ch_versions = ch_versions.mix(PBSV_DISCOVER.out.versions)
         ch_versions = ch_versions.mix(PBSV_CALL.out.versions)
-        ch_versions = ch_versions.mix(TABIX_BGZIP.out.versions)
+        ch_versions = ch_versions.mix(VCF_STRIP_NUL.out.versions)
     }
 
     if (params.sv_caller == 'sawfish') {
@@ -67,12 +68,24 @@ workflow BAM_SV_VARIANT_CALLING {
             [[:], []]
         )
 
-        // VCF output with TBI index
-        vcf_ch = SAWFISH_JOINTCALL.out.vcf.join(SAWFISH_JOINTCALL.out.tbi)
+        ch_raw_sv_vcf = SAWFISH_JOINTCALL.out.vcf
 
         ch_versions = ch_versions.mix(SAWFISH_DISCOVER.out.versions.first())
         ch_versions = ch_versions.mix(SAWFISH_JOINTCALL.out.versions.first())
     }
+
+    // Lidya: keep primary contigs only (chr1-22, X, Y, M; list in conf/modules.config),
+    // bgzip and index, for either caller. pbsv wrote records past the end of short
+    // chrUn_* contigs, which fail `bcftools index` ("end < begin"); downstream Genesus
+    // annotation handles primary contigs only. --targets streams, no index needed.
+    // The result is published to <outdir>/sv/<id>.sv.vcf.gz whatever the caller: the
+    // one path pacbio_service reads.
+    BCFTOOLS_VIEW(ch_raw_sv_vcf.map { meta, vcf -> [ meta, vcf, [] ] }, [], [], [])
+    BCFTOOLS_INDEX(BCFTOOLS_VIEW.out.vcf)
+
+    vcf_ch = BCFTOOLS_VIEW.out.vcf.join(BCFTOOLS_INDEX.out.index)
+
+    ch_versions = ch_versions.mix(BCFTOOLS_VIEW.out.versions)
 
     emit:
     vcf_ch
