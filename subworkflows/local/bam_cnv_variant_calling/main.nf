@@ -4,20 +4,25 @@ include { BCFTOOLS_INDEX } from '../../../modules/nf-core/bcftools/index/main'
 workflow BAM_CNV_VARIANT_CALLING {
 
     take:
-    sorted_bam_bai_maf    // channel: tuple val(meta), path(bam), path(bai), path(maf)
+    sorted_bam_bai_maf_cn // channel: tuple val(meta), path(bam), path(bai), path(maf), path(expected_cn) per sample
     fasta                 // channel: tuple val(meta), path(ref)
-    expected_cn           // channel: tuple val(meta), path(expected_cn)
     cnv_excluded_regions  // channel: tuple val(meta), path(cnv_excluded_regions)
 
     main:
     ch_versions = channel.empty()
 
+    // Lidya: expected-CN BED is per sample (XX or XY, from INFER_SEX); split in step
+    ch_hificnv_input = sorted_bam_bai_maf_cn.multiMap { meta, bam, bai, maf, cn_bed ->
+        bam_bai_maf: [meta, bam, bai, maf]
+        expected_cn: [meta, cn_bed]
+    }
+
     // Run HiFiCNV
     HIFICNV(
-        sorted_bam_bai_maf,
+        ch_hificnv_input.bam_bai_maf,
         fasta,
         cnv_excluded_regions,
-        expected_cn
+        ch_hificnv_input.expected_cn
     )
 
     BCFTOOLS_INDEX(HIFICNV.out.vcf)

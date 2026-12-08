@@ -22,6 +22,11 @@ You will need to create a samplesheet with information about the samples you wou
 | `bam`    | Path to the unaligned bam file.                         |
 | `pbi`    | Path to the associated pbi - bam index file. (optional) |
 
+Optional columns: `fail` (failed-reads BAM, repeat workflow), `repeat_id` (loci to plot, repeat
+workflow), `karyotype` (`XX` / `XY`) and `sex` (`male` / `female`, also `M` / `F` / `XX` / `XY`).
+`karyotype` or `sex` overrides the sex inferred from coverage (see `sex/` in the output docs);
+`karyotype` wins when both are given.
+
 ### Example samplesheet
 
 Each sample corresponds to a different run on PacBio revio machines. Each sample will (if not skipping demultiplexing) will be demultiplexed according to the input `barcodes.fasta`, therefore each sample in the samplesheet should have the same adapters.

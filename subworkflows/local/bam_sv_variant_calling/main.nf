@@ -14,8 +14,8 @@ workflow BAM_SV_VARIANT_CALLING {
     sorted_bai              // tuple val(meta), path(bai)
     fasta                   // tuple val(meta), path(ref)
     fasta_fai               // tuple val(meta), path(fai)
-    expected_cn             // tuple val(meta), path(bed) - for SAWFISH
-    maf_vcf                 // tuple val(meta), path(vcf) - for SAWFISH
+    expected_cn             // tuple val(meta), path(bed) per sample (XX or XY BED) - for SAWFISH
+    maf_vcf                 // tuple val(meta), path(vcf) per sample, [] when none - for SAWFISH
     cnv_excluded_regions    // tuple val(meta), path(bed) - for SAWFISH
 
 
@@ -46,14 +46,24 @@ workflow BAM_SV_VARIANT_CALLING {
 
     if (params.sv_caller == 'sawfish') {
         // SAWFISH workflow
-        // Combine BAM and BAI into single tuple: [meta, bam, bai]
-        ch_sorted_bam_bai = sorted_bam.join(sorted_bai, by: 0)
+        // Lidya: join everything per sample by meta, then split, so each sample gets its own
+        // expected-CN BED (XX or XY, from INFER_SEX) and its own MAF VCF in the same order.
+        ch_sawfish_input = sorted_bam
+            .join(sorted_bai, by: 0)
+            .join(expected_cn, by: 0)
+            .join(maf_vcf, by: 0)
+            .multiMap { meta, bam, bai, cn_bed, maf ->
+                bam_bai: [meta, bam, bai]
+                expected_cn: [meta, cn_bed]
+                maf: [meta, maf]
+            }
+        ch_sorted_bam_bai = ch_sawfish_input.bam_bai
 
         SAWFISH_DISCOVER(
             ch_sorted_bam_bai,
             fasta,
-            expected_cn,
-            maf_vcf,
+            ch_sawfish_input.expected_cn,
+            ch_sawfish_input.maf,
             cnv_excluded_regions
         )
 

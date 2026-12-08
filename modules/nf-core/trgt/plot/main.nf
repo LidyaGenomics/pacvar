@@ -1,11 +1,14 @@
+// Copyright (c) the nf-core community under an open-source MIT license.
+// See https://github.com/nf-core/modules for full license, file patching instructions and upstream contributing.
+
 process TRGT_PLOT {
     tag "$meta.id"
     label 'process_low'
 
     conda "${moduleDir}/environment.yml"
-    container "${ workflow.containerEngine == 'singularity' && !task.ext.singularity_pull_docker_container ?
-        'https://depot.galaxyproject.org/singularity/trgt:5.0.0--h9ee0642_0':
-        'biocontainers/trgt:5.0.0--h9ee0642_0' }"
+    container "${ workflow.containerEngine in ['singularity', 'apptainer'] && !task.ext.singularity_pull_docker_container ?
+        'https://community-cr-prod.seqera.io/docker/registry/v2/blobs/sha256/b9/b94772fdcba7aa8027797b0d092a77b272cebc8d566fec3c960a1470e20223cf/data':
+        'community.wave.seqera.io/library/trgt:5.1.0--66e3b26326e566e7' }"
 
     input:
     tuple val(meta) , path(bam), path(bai), path(vcf), path(tbi), val(repeat_id)
@@ -37,7 +40,7 @@ process TRGT_PLOT {
         out_png_meth="${meta.id}_\${rid}_meth.png"
 
         trgt plot \\
-            $args \\
+            ${args} \\
             --genome ${fasta} \\
             --repeats ${repeats} \\
             --spanning-reads ${bam} \\
@@ -47,7 +50,7 @@ process TRGT_PLOT {
             --image \$out_png_motifs
 
         trgt plot \\
-            $args \\
+            ${args} \\
             --genome ${fasta} \\
             --repeats ${repeats} \\
             --spanning-reads ${bam} \\
@@ -56,22 +59,11 @@ process TRGT_PLOT {
             --show meth \\
             --image \$out_png_meth
     done
-
-    cat <<-END_VERSIONS > versions.yml
-    "${task.process}":
-        trgt: \$(trgt --version |& sed '1!d ; s/trgt //')
-    END_VERSIONS
     """
 
     stub:
-    def args = task.ext.args ?: ''
-    def prefix = task.ext.prefix ?: "${meta.id}"
+    def prefix = task.ext.prefix ?: "${meta.id}_${repeat_id}"
     """
     touch ${prefix}.png
-
-    cat <<-END_VERSIONS > versions.yml
-    "${task.process}":
-        trgt: \$(trgt --version |& sed '1!d ; s/trgt //')
-    END_VERSIONS
     """
 }

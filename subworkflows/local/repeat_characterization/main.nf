@@ -4,30 +4,37 @@ include { BCFTOOLS_SORT                          } from '../../../modules/nf-cor
 include { BCFTOOLS_INDEX                         } from '../../../modules/nf-core/bcftools/index/main'
 include { SAMTOOLS_SORT  as SAMTOOLS_SORT_TRGT   } from '../../../modules/nf-core/samtools/sort/main'
 include { SAMTOOLS_INDEX as SAMTOOLS_INDEX_TRGT  } from '../../../modules/nf-core/samtools/index/main'
+include { TRGT_DISEASE_SUMMARY                   } from '../../../modules/local/trgt_disease_summary/main'
 
-
-workflow  REPEAT_CHARACTERIZATION{
+//
+// TRGT genotype, sorted and indexed VCF and spanning BAM, plots.
+// Used by both workflows:
+//   wgs:    catalog = params.trgt_catalog (STRchive disease loci by default), the disease-locus
+//           table is written and only the disease loci TRGT genotyped are plotted.
+//   repeat: catalog = params.intervals (PureTarget panel), no table, plots for
+//           meta.repeat_id / params.repeat_id (every catalog locus when both are empty).
+//
+workflow REPEAT_CHARACTERIZATION {
 
     take:
-    sorted_bam
-    sorted_bai
-    fasta
-    fasta_fai
-    bed
+    bam_bai_karyotype   // channel: [ val(meta), path(bam), path(bai), val(karyotype XX|XY) ]
+    fasta               // channel: [ val(meta), path(fasta) ]
+    fasta_fai           // channel: [ val(meta), path(fai) ]
+    catalog             // channel: [ val(meta), path(bed) ] TRGT repeat catalog
+    disease_thresholds  // path(tsv) or [] : disease-locus thresholds; [] = no table
+    min_support         // val: minimum supporting reads for a disease-locus call
 
     main:
-    bam_bai_ch = sorted_bam
-        .join(sorted_bai)
-        .map{ meta, bam, bai -> [meta, bam, bai, meta.karyotype] }
-
-    TRGT_GENOTYPE(bam_bai_ch,
+    // no fail-reads rescue yet: [meta, bam, bai, fail_bam, fail_bai, karyotype]
+    TRGT_GENOTYPE(
+        bam_bai_karyotype.map { meta, bam, bai, karyotype -> [meta, bam, bai, [], [], karyotype] },
         fasta,
         fasta_fai,
-        bed)
+        catalog)
 
     fasta_with_fai_ch = fasta
         .combine(fasta_fai)
-        .map { meta_fasta, fasta_file, meta_fai, fai_file -> [meta_fasta, fasta_file, fai_file] }
+        .map { meta_fasta, fasta_file, _meta_fai, fai_file -> [meta_fasta, fasta_file, fai_file] }
         .first()
 
     //sort the resulting spanning bam
@@ -43,16 +50,36 @@ workflow  REPEAT_CHARACTERIZATION{
     //index the VCF file
     BCFTOOLS_INDEX(BCFTOOLS_SORT.out.vcf)
 
-    bam_bai_ch = SAMTOOLS_SORT_TRGT.out.bam.join(SAMTOOLS_INDEX_TRGT.out.index)
-    bam_bai_vcf_tbi_ch = SAMTOOLS_SORT_TRGT.out.bam.join(SAMTOOLS_INDEX_TRGT.out.index).join(BCFTOOLS_SORT.out.vcf).join(BCFTOOLS_INDEX.out.index)
+    vcf_tbi_ch = BCFTOOLS_SORT.out.vcf.join(BCFTOOLS_INDEX.out.index)
+    spanning_bam_bai_ch = SAMTOOLS_SORT_TRGT.out.bam.join(SAMTOOLS_INDEX_TRGT.out.index)
+    bam_bai_vcf_tbi_ch = spanning_bam_bai_ch.join(vcf_tbi_ch)
 
-    //add repeat_id to channel
-    bam_bai_vcf_tbi_repeat_ch = bam_bai_vcf_tbi_ch.map { meta, bam, bai, vcf, tbi -> [meta, bam, bai, vcf, tbi, meta.repeat_id] }
+    if (disease_thresholds) {
+        // Lidya: per-sample disease-locus table; plot only the disease loci TRGT genotyped
+        TRGT_DISEASE_SUMMARY(vcf_tbi_ch, disease_thresholds, min_support)
+        disease_tsv_ch = TRGT_DISEASE_SUMMARY.out.tsv
 
-    //plot the vcf file -- for a specified id
-    TRGT_PLOT(bam_bai_vcf_tbi_repeat_ch,
+        plot_input_ch = bam_bai_vcf_tbi_ch
+            .join(TRGT_DISEASE_SUMMARY.out.plot_ids.map { meta, ids -> [meta, ids.text.trim()] })
+            .filter { _meta, _bam, _bai, _vcf, _tbi, ids -> ids }
+    }
+    else {
+        disease_tsv_ch = channel.empty()
+
+        //add repeat_id to channel: sample sheet first, then params.repeat_id, else every locus
+        plot_input_ch = bam_bai_vcf_tbi_ch.map { meta, bam, bai, vcf, tbi ->
+            [meta, bam, bai, vcf, tbi, meta.repeat_id ?: (params.repeat_id ?: '')]
+        }
+    }
+
+    TRGT_PLOT(plot_input_ch,
         fasta,
         fasta_fai,
-        bed)
+        catalog)
 
+    emit:
+    vcf          = vcf_tbi_ch            // channel: [ val(meta), path(vcf.gz), path(tbi) ]
+    spanning_bam = spanning_bam_bai_ch   // channel: [ val(meta), path(bam), path(bai) ]
+    disease_tsv  = disease_tsv_ch        // channel: [ val(meta), path(tsv) ]
+    plots        = TRGT_PLOT.out.plot    // channel: [ val(meta), path(png) ]
 }

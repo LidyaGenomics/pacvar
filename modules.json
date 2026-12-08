@@ -149,12 +149,12 @@
                     },
                     "trgt/genotype": {
                         "branch": "master",
-                        "git_sha": "22bb4dcead991fd34f807fb72bb4071c2216ee24",
+                        "git_sha": "2b4ea6905632284794d1f18b2d9faa2924b946b2",
                         "installed_by": ["modules"]
                     },
                     "trgt/plot": {
                         "branch": "master",
-                        "git_sha": "22bb4dcead991fd34f807fb72bb4071c2216ee24",
+                        "git_sha": "2b4ea6905632284794d1f18b2d9faa2924b946b2",
                         "installed_by": ["modules"],
                         "patch": "modules/nf-core/trgt/plot/trgt-plot.diff"
                     }

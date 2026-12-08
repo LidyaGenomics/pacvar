@@ -58,6 +58,10 @@
 
   > Pacific Biosciences. TRGT: Tandem repeat genotyping tool for PacBio long-read sequencing data.
 
+- [STRchive](https://github.com/dashnowlab/STRchive) (repeat-disease catalog and thresholds, CC-BY-4.0)
+
+  > Hiatt L, Weisburd B, Dolzhenko E, et al. STRchive: a dynamic resource detailing population-level and locus-specific insights at tandem repeat disease loci. Genome Medicine. 2025. doi: 10.1186/s13073-025-01454-4
+
 - [pb-CpG-tools / alignedbamtocpgscores](https://github.com/PacificBiosciences/pb-CpG-tools)
 
   > Pacific Biosciences. pb-CpG-tools: Tools for extracting and analyzing CpG methylation from PacBio HiFi data.

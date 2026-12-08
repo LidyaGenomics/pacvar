@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Unit test for templates/trgt_disease_summary.py on a hand-made TRGT VCF.
+# Run: bash modules/local/trgt_disease_summary/tests/test_trgt_disease_summary.sh
+# Needs python3 only. Exit 0 = pass.
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+MOD="$(dirname "$HERE")"
+ROOT="$(cd "$MOD/../../.." && pwd)"
+SCRIPT="$MOD/templates/trgt_disease_summary.py"
+TSV="$ROOT/assets/repeats/disease_loci_thresholds.hg38.tsv"
+OUT="$(mktemp -d)"
+trap 'rm -rf "$OUT"' EXIT
+
+fail=0
+check() { # trid column expected
+    local trid="$1" col="$2" want="$3" got
+    got=$(awk -F'\t' -v t="$trid" -v c="$col" 'NR==1{for(i=1;i<=NF;i++) h[$i]=i; next} $2==t{print $(h[c])}' "$OUT/S1.disease_loci.tsv")
+    if [ "$got" != "$want" ]; then
+        echo "FAIL $trid $col: want '$want' got '$got'"; fail=1
+    else
+        echo "ok   $trid $col = '$got'"
+    fi
+}
+
+# 1. Template must stay free of characters the Nextflow template engine would interpret.
+if grep -n '\\' "$SCRIPT"; then echo "FAIL: backslash in template"; fail=1; fi
+if grep -n '\$' "$SCRIPT" | grep -v '"\${vcf}", "\${thresholds}", "\${prefix}", "\${meta.id}", "\${min_support}"'; then
+    echo "FAIL: dollar sign outside the placeholder line"; fail=1
+fi
+
+# 2. Run as Nextflow would (placeholders filled in, no argv).
+sed -e "s#\${vcf}#$HERE/tiny.trgt.vcf#" -e "s#\${thresholds}#$TSV#" -e "s#\${prefix}#$OUT/S1#" \
+    -e "s#\${meta.id}#S1#" -e "s#\${min_support}#2#" "$SCRIPT" > "$OUT/rendered.py"
+python3 "$OUT/rendered.py"
+
+rows=$(($(wc -l < "$OUT/S1.disease_loci.tsv") - 1))
+loci=$(($(wc -l < "$TSV") - 1))
+[ "$rows" -eq "$loci" ] && echo "ok   one row per locus ($rows)" || { echo "FAIL rows $rows != loci $loci"; fail=1; }
+
+check HD_HTT allele1_repeat_count 19
+check HD_HTT allele2_repeat_count 42
+check HD_HTT allele1_status normal
+check HD_HTT status full_mutation
+check HD_HTT allele2_support_reads 10
+check FXS_FMR1 status premutation
+check FXS_FMR1 premutation_range 55-200
+check FXS_FMR1 intermediate_range 45-54
+check CANVAS_RFC1 allele1_repeat_count 0
+check CANVAS_RFC1 allele2_repeat_count 500
+check CANVAS_RFC1 status full_mutation
+check CANVAS_RFC1 flags motif_dependent_review
+check CHNG3_MIR7-2 allele1_status normal
+check CHNG3_MIR7-2 status full_mutation
+check ADTKD_MUC1 status no_call
+check ADTKD_MUC1 flags motif_dependent_review,range_not_defined
+check SCA1_ATXN1 status normal
+check SCA1_ATXN1 flags matched_by_coordinates
+check FRDA_FXN status no_call
+check FRDA_FXN flags no_genotype
+check DM1_DMPK status no_call
+check DM1_DMPK flags low_support
+check SBMA_AR genotype 1
+check SBMA_AR allele2_length_bp ""
+check SBMA_AR status full_mutation
+check OPDM5_ABCD3 status intermediate
+check OPDM5_ABCD3 flags between_normal_and_pathogenic_ranges
+check SCA3_ATXN3 status no_call
+check SCA3_ATXN3 flags not_genotyped
+
+plot_ids=$(cat "$OUT/S1.disease_loci.plot_ids.txt")
+want_ids="OPDM5_ABCD3,ADTKD_MUC1,HD_HTT,CANVAS_RFC1,OLD_SCA1_ID,CHNG3_MIR7-2,DM1_DMPK,SBMA_AR,FXS_FMR1"
+# order follows the thresholds TSV; compare as sets
+if [ "$(tr ',' '\n' <<< "$plot_ids" | sort)" == "$(tr ',' '\n' <<< "$want_ids" | sort)" ]; then
+    echo "ok   plot ids"
+else
+    echo "FAIL plot ids: $plot_ids"; fail=1
+fi
+
+# 3. argv entry point gives the same table
+python3 "$SCRIPT" "$HERE/tiny.trgt.vcf" "$TSV" "$OUT/argv" S1 2
+cmp "$OUT/S1.disease_loci.tsv" "$OUT/argv.disease_loci.tsv" && echo "ok   argv entry point"
+
+[ "$fail" -eq 0 ] && echo "PASS" || { echo "FAILED"; exit 1; }

@@ -41,10 +41,17 @@
                 "default": ""
             },
             "karyotype": {
-                "errorMessage": "Karyotype must be equal to XX or XY",
+                "errorMessage": "Karyotype must be equal to XX or XY. Optional: overrides the sex inferred from coverage.",
                 "meta": ["karyotype"],
                 "type": ["string"],
                 "enum": ["XX", "XY"],
+                "default": ""
+            },
+            "sex": {
+                "errorMessage": "Sex must be one of male, female, M, F, XX or XY. Optional: overrides the sex inferred from coverage (karyotype wins when both are given).",
+                "meta": ["sex"],
+                "type": ["string"],
+                "enum": ["male", "female", "Male", "Female", "MALE", "FEMALE", "M", "F", "XX", "XY"],
                 "default": ""
             }
         },

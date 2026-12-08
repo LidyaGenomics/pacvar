@@ -45,7 +45,7 @@ IMAGES=(
     # phasing, methylation, repeats, fiber-seq
     "community.wave.seqera.io/library/hiphase:1.6.0--f83f7bc3314ef63b"
     "quay.io/biocontainers/pb-cpg-tools:3.0.0--h9ee0642_0"
-    "quay.io/biocontainers/trgt:5.0.0--h9ee0642_0"
+    "community.wave.seqera.io/library/trgt:5.1.0--66e3b26326e566e7"
     "quay.io/biocontainers/fibertools-rs:0.7.1--h3b373d1_0"
     # annotation
     "community.wave.seqera.io/library/ensembl-vep_perl-math-cdf:1e13f65f931a6954"
@@ -54,6 +54,8 @@ IMAGES=(
     "community.wave.seqera.io/library/htslib:1.21--ff8e28a189fbecaa"
     "quay.io/biocontainers/bcftools:1.20--h8b25389_0"
     "quay.io/nf-core/ubuntu:22.04"
+    # Lidya local python steps (sex inference, TRGT disease-locus table)
+    "quay.io/biocontainers/python:3.12.12"
     # QC
     "community.wave.seqera.io/library/fastqc:0.13.0--b342db7b694c9af4"
     "community.wave.seqera.io/library/multiqc:1.35--c17fb751507e9dfc"

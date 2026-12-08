@@ -16,6 +16,7 @@ The pipeline is built using [Nextflow](https://www.nextflow.io/) and processes d
   - [pbmm2](#pbmm2) - Align samples to reference genome
   - [SAMTools sort](#samtools) - Sort BAM files
   - [SAMTools index](#samtools) - Index BAM files
+  - [Sex inference](#sex-inference) - Karyotype (XX / XY) per sample from coverage, or from the sample sheet
 - WGS workflow
   - [DeepVariant](#deepvariant-rundeepvariant) - Variant call SNVs and small indels
   - [GATK4 Haplotypecaller](#gatk4-haplotypecaller) - Variant call SNVs and small indels
@@ -29,6 +30,7 @@ The pipeline is built using [Nextflow](https://www.nextflow.io/) and processes d
   - [pb-CpG-Tools](#pb-cpg-tools-alignedbamtocpgscores) - per-CpG methylation scores and pileup
   - [fibertools-rs](#fibertools-rs-m6a-prediction-and-add-nucleosomes) - Predict m6A or add nucleosome annotations to Fiber-seq BAM files
   - [Ensembl VEP](#ensembl-vep) - Ensembl Variant Effect Predictor used for SNVs, SVs, and CNVs annotation
+  - [TRGT](#trgt) - Genotype known repeat-disease loci, disease-locus table and plots (`--skip_trgt` to turn off)
 - Repeat workflow
   - [TRGT](#trgt) - Genotype and plot tandem repeats
   - [SAMTools sort](#samtools) - Sort BAM files
@@ -223,17 +225,61 @@ Note:
 
 [bcftools](https://github.com/samtools/bcftools) manipulates VCF files including Indexes them
 
-### TRGT
+### Sex inference
 
-[TRGT](https://github.com/PacificBiosciences/trgt) is a PacBio-developed software for genotyping and plot tandem repeats for HiFi long-read sequencing data.
+Lidya addition, following PacBio HiFi-human-WGS-WDL v4.1.0: from the mosdepth summary of the
+aligned BAM, the chrY mean depth is divided by the mean autosome (chr1 to chr22) depth. Above
+`--max_norm_female_chry_depth` (default 0.1, the GRCh38 value) the sample is XY, else XX. A
+sample-sheet `karyotype` (XX / XY) or `sex` (male / female) value overrides the inference. The
+karyotype picks the sawfish and HiFiCNV expected copy-number BED (XX or XY; an explicit
+`--expected_cn` is used for every sample instead) and is passed to TRGT as `--karyotype`.
+DeepVariant gets no sex input, as in the PacBio WDL.
 
 <details markdown="1">
 <summary>Output files</summary>
 
-- `trgt/`
-  - `<basename>.bam.vcf.gz`: VCF file for the repeat region
-  - `<basename>.bam.spanning.bam`: BAM for the repeat region
-  - `<basename>.png`: Waterfall plot of the repeat region
+- `sex/`
+  - `<sample>.sex.tsv` and `<sample>.sex.json`: `inferred_sex` (MALE, FEMALE or undetermined),
+    `chrY_autosome_ratio`, `chrX_autosome_ratio`, the depths, the threshold, the sample-sheet
+    value, the final `karyotype`, its `source` (inferred, samplesheet_karyotype, samplesheet_sex
+    or default_xx_undetermined) and `samplesheet_inferred_mismatch` (yes / no when both exist).
+
+</details>
+
+### TRGT
+
+[TRGT](https://github.com/PacificBiosciences/trgt) is a PacBio-developed software for genotyping and plot tandem repeats for HiFi long-read sequencing data.
+
+In the WGS workflow (Lidya addition, following PacBio HiFi-human-WGS-WDL v4.1.0) TRGT 5.1.0
+runs on the HiPhase haplotagged BAM (the aligned BAM when phasing is off) with the sample's
+karyotype, `--max-depth 150 --min-read-quality=-1.0`, and the catalog from `--trgt_catalog`.
+The default catalog is the 82 STRchive v2.29.1 disease loci shipped in `assets/repeats/`; the
+PacBio genome-wide catalog can be passed instead (see `assets/repeats/README.md`). A summary
+step then writes one row per known disease locus, and the loci TRGT genotyped are plotted.
+In the `repeat` workflow the catalog is `--intervals` and the plots follow `repeat_id`; no
+disease-locus table is written there.
+
+<details markdown="1">
+<summary>Output files</summary>
+
+- `repeats/`
+  - `<sample>.trgt.sorted.vcf.gz` and `.tbi`: TRGT genotypes, sorted and indexed
+  - `<sample>.trgt.spanning.sorted.bam` and `.bai`: reads spanning each repeat
+  - `<sample>.disease_loci.tsv` (WGS only): one row per disease locus with `trid`, `gene`,
+    `disease`, `inheritance`, coordinates, reference and pathogenic motifs, `genotype`, per
+    allele `length_bp`, `repeat_count` (copies of the pathogenic motif, from TRGT `MC`),
+    `support_reads` and `status`, the `normal_range`, `intermediate_range`,
+    `premutation_range` and `pathogenic_range` (repeat units), the locus `status`
+    (`normal`, `intermediate`, `premutation`, `full_mutation` or `no_call`), `flags` and
+    `threshold_source`. Flags: `range_not_defined` (no size-based threshold, status never
+    computed), `motif_dependent_review`, `between_normal_and_pathogenic_ranges`,
+    `count_from_length`, `low_support`, `no_genotype`, `not_genotyped`,
+    `matched_by_coordinates`. A `no_call` at a disease locus means not assessable (for
+    example a possible large expansion), never normal.
+  - `plots/<sample>/`: TRGT plots per genotyped disease locus (`*_motifs.png`, `*_meth.png`)
+
+Ranges come from STRchive v2.29.1 (CC-BY-4.0; credit STRchive where results are shown). They are
+curated literature estimates and need clinician sign-off before clinical display.
 
 Example png output: sample1_C9ORF72.png
 ![example: sample1_C9ORF72.png](images/sample1_C9ORF72.png)

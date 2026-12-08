@@ -1,0 +1,35 @@
+// Lidya: per-sample table of known repeat-disease loci from a TRGT VCF.
+// One row per locus in the thresholds TSV (assets/repeats/disease_loci_thresholds.hg38.tsv):
+// allele lengths, pathogenic-motif repeat counts, support reads, the STRchive ranges and a
+// status (normal, intermediate, premutation, full_mutation, no_call). Genesus shows this table.
+// The logic lives in templates/trgt_disease_summary.py (unit test in tests/).
+process TRGT_DISEASE_SUMMARY {
+    tag "$meta.id"
+    label 'process_single'
+
+    container 'biocontainers/python:3.12.12'
+
+    input:
+    tuple val(meta), path(vcf), path(tbi)
+    path(thresholds)
+    val(min_support)
+
+    output:
+    tuple val(meta), path("*.disease_loci.tsv")         , emit: tsv
+    tuple val(meta), path("*.disease_loci.plot_ids.txt"), emit: plot_ids
+    tuple val("${task.process}"), val('python'), eval("python3 -c 'import platform; print(platform.python_version())'"), emit: versions_python, topic: versions
+
+    when:
+    task.ext.when == null || task.ext.when
+
+    script:
+    prefix = task.ext.prefix ?: "${meta.id}"
+    template 'trgt_disease_summary.py'
+
+    stub:
+    prefix = task.ext.prefix ?: "${meta.id}"
+    """
+    printf 'sample\\ttrid\\tgene\\tstatus\\n${meta.id}\\tHD_HTT\\tHTT\\tnormal\\n' > ${prefix}.disease_loci.tsv
+    echo 'HD_HTT,FXS_FMR1' > ${prefix}.disease_loci.plot_ids.txt
+    """
+}

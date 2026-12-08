@@ -21,6 +21,7 @@ include { BAM_SV_VARIANT_CALLING            } from '../subworkflows/local/bam_sv
 include { BAM_CNV_VARIANT_CALLING           } from '../subworkflows/local/bam_cnv_variant_calling'
 include { REPEAT_CHARACTERIZATION           } from '../subworkflows/local/repeat_characterization'
 include { BAM_M6A_ADDNUCLEOSOMES_FIBERTOOLS } from '../subworkflows/local/bam_m6a_addnucleosomes_fibertools'
+include { INFER_SEX                         } from '../modules/local/infer_sex/main'
 
 /*
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -172,10 +173,34 @@ workflow PACVAR {
     ch_multiqc_files = ch_multiqc_files.mix(SAMTOOLS_FLAGSTAT.out.flagstat.collect { it[1] })
 
     // No capture BED: PacBio runs here are WGS.
+    // MOSDEPTH also feeds sex inference below, so it is not best-effort any more.
     MOSDEPTH(bam_bai_ch.map { meta, bam, bai -> [meta, bam, bai, []] }, fasta)
     ch_versions = ch_versions.mix(MOSDEPTH.out.versions)
     ch_multiqc_files = ch_multiqc_files.mix(MOSDEPTH.out.global_txt.collect { it[1] })
     ch_multiqc_files = ch_multiqc_files.mix(MOSDEPTH.out.summary_txt.collect { it[1] })
+
+    //
+    // Lidya: sex / karyotype per sample, as PacBio HiFi-human-WGS-WDL v4.1.0 does it
+    // (mosdepth chrY / autosome depth > max_norm_female_chry_depth = XY). A samplesheet
+    // `karyotype` or `sex` value overrides it. Published to <outdir>/sex/<id>.sex.{tsv,json}.
+    // ch_karyotype keeps the BAM's meta, so it joins with every per-sample channel.
+    //
+    INFER_SEX(MOSDEPTH.out.summary_txt, params.max_norm_female_chry_depth)
+    ch_karyotype = INFER_SEX.out.karyotype.map { meta, karyotype_file -> [meta, karyotype_file.text.trim()] }
+
+    // Expected copy number per sample for sawfish / HiFiCNV: an explicit --expected_cn wins
+    // for every sample, else the XX or XY BED by karyotype.
+    def expected_cn_xx_bed = file(params.expected_cn_xx ?: "${projectDir}/assets/sawfish/expected_cn/expected_cn.hg38.XX.bed", checkIfExists: true)
+    def expected_cn_xy_bed = file(params.expected_cn_xy ?: "${projectDir}/assets/sawfish/expected_cn/expected_cn.hg38.XY.bed", checkIfExists: true)
+    ch_expected_cn = ch_karyotype
+        .combine(expected_cn)
+        .map { meta, karyotype, _meta_cn, override_bed ->
+            [meta, override_bed ?: (karyotype == 'XY' ? expected_cn_xy_bed : expected_cn_xx_bed)]
+        }
+
+    // TRGT catalog and disease-locus thresholds (shipped STRchive v2.29.1 files by default)
+    def trgt_catalog_file = file(params.trgt_catalog ?: "${projectDir}/assets/repeats/STRchive-disease-loci.v2.29.1.hg38.TRGT.bed", checkIfExists: true)
+    def trgt_thresholds_file = file(params.trgt_disease_thresholds ?: "${projectDir}/assets/repeats/disease_loci_thresholds.hg38.tsv", checkIfExists: true)
 
     //if whole genome sequencing call CNV and SV call the WGS workflow + phase
     if (params.workflow == 'wgs') {
@@ -219,7 +244,8 @@ workflow PACVAR {
                 // 2) sv_caller is 'sawfish' but skip_snp is true
                 sv_input_bam_ch = ordered_bam_ch
                 sv_input_bai_ch = ordered_bai_ch
-                sv_input_maf_ch = channel.value([[:], []])
+                // per sample, no MAF VCF (joined by meta inside the subworkflow)
+                sv_input_maf_ch = ordered_bam_ch.map { meta, _bam -> [meta, []] }
             }
 
             BAM_SV_VARIANT_CALLING(
@@ -227,7 +253,7 @@ workflow PACVAR {
                 sv_input_bai_ch,
                 fasta,
                 fasta_fai,
-                expected_cn,
+                ch_expected_cn,
                 sv_input_maf_ch,
                 cnv_excluded_regions)
 
@@ -336,9 +362,10 @@ workflow PACVAR {
             }
 
             BAM_CNV_VARIANT_CALLING(
-                cnv_input_bam_bai_maf_ch.map { meta, bam, bai, vcf -> [meta + [file_name: bam.baseName], bam, bai, vcf] },
+                cnv_input_bam_bai_maf_ch
+                    .join(ch_expected_cn)
+                    .map { meta, bam, bai, vcf, cn_bed -> [meta + [file_name: bam.baseName], bam, bai, vcf, cn_bed] },
                 fasta,
-                expected_cn,
                 cnv_excluded_regions
             )
             ch_versions = ch_versions.mix(BAM_CNV_VARIANT_CALLING.out.versions)
@@ -369,6 +396,24 @@ workflow PACVAR {
             ch_versions = ch_versions.mix(PBCPGTOOLS_ALIGNEDBAMTOCPGSCORES.out.versions)
         }
 
+        //
+        // Lidya: tandem repeats with TRGT, as in PacBio HiFi-human-WGS-WDL v4.1.0: on the
+        // HiPhase haplotagged BAM when phasing ran, with the sample's karyotype. Adds the
+        // per-sample disease-locus table and plots of the genotyped disease loci.
+        // Published under <outdir>/repeats/.
+        //
+        if (!params.skip_trgt) {
+            trgt_bam_bai_ch = hiphase_enabled ? phased_bam_bai_ch : bam_bai_ch
+
+            REPEAT_CHARACTERIZATION(
+                trgt_bam_bai_ch.join(ch_karyotype),
+                fasta,
+                fasta_fai,
+                channel.value([[id: trgt_catalog_file.baseName], trgt_catalog_file]),
+                trgt_thresholds_file,
+                params.trgt_min_support_reads)
+        }
+
         if (!params.skip_fiberseq) {
             fiberseq_bam_ch = hiphase_enabled ? HIPHASE.out.bams : ordered_bam_ch
 
@@ -380,13 +425,17 @@ workflow PACVAR {
     }
 
     if (params.workflow == 'repeat') {
-        // characterize repeats
+        // characterize repeats: panel catalog from --intervals (else the TRGT catalog),
+        // karyotype from INFER_SEX (samplesheet value wins), no disease-locus table
+        repeat_catalog_ch = params.intervals ? intervals : channel.value([[id: trgt_catalog_file.baseName], trgt_catalog_file])
+
         REPEAT_CHARACTERIZATION(
-            ordered_bam_ch,
-            ordered_bai_ch,
+            bam_bai_ch.join(ch_karyotype),
             fasta,
             fasta_fai,
-            intervals)
+            repeat_catalog_ch,
+            [],
+            params.trgt_min_support_reads)
 
     }
 
