@@ -47,6 +47,8 @@ IMAGES=(
     "quay.io/biocontainers/pb-cpg-tools:3.0.0--h9ee0642_0"
     "community.wave.seqera.io/library/trgt:5.1.0--66e3b26326e566e7"
     "quay.io/biocontainers/fibertools-rs:0.7.1--h3b373d1_0"
+    # paralogous genes (Paraphase 4.1.0, nf-core image with minimap2 + samtools)
+    "community.wave.seqera.io/library/minimap2_paraphase_samtools:a8b6d83e5ede5c2a"
     # annotation
     "community.wave.seqera.io/library/ensembl-vep_perl-math-cdf:1e13f65f931a6954"
     # VCF handling

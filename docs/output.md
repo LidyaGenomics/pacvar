@@ -31,6 +31,7 @@ The pipeline is built using [Nextflow](https://www.nextflow.io/) and processes d
   - [fibertools-rs](#fibertools-rs-m6a-prediction-and-add-nucleosomes) - Predict m6A or add nucleosome annotations to Fiber-seq BAM files
   - [Ensembl VEP](#ensembl-vep) - Ensembl Variant Effect Predictor used for SNVs, SVs, and CNVs annotation
   - [TRGT](#trgt) - Genotype known repeat-disease loci, disease-locus table and plots (`--skip_trgt` to turn off)
+  - [Paraphase](#paraphase) - Paralogous genes (SMN1/SMN2, GBA, CYP21A2, HBA1/HBA2, ...) (`--skip_paraphase` to turn off)
 - Repeat workflow
   - [TRGT](#trgt) - Genotype and plot tandem repeats
   - [SAMTools sort](#samtools) - Sort BAM files
@@ -309,6 +310,34 @@ Example png output: sample1_C9ORF72.png
 </details>
 
 [TRGT](https://github.com/PacificBiosciences/trgt) is a PacBio-developed software for genotyping and plot tandem repeats for HiFi long-read sequencing data.
+
+### Paraphase
+
+[Paraphase](https://github.com/PacificBiosciences/paraphase) 4.1.0 resolves genes in segmental
+duplications (paralogs) from HiFi reads: copy numbers of each gene and its paralog, phased
+haplotypes, and variant calls per haplotype. Lidya addition, as in PacBio HiFi-human-WGS-WDL
+v4.1.0: it runs on the aligned BAM (not the haplotagged one) with `--genome 38` and all 162
+GRCh38 regions, among them SMN1/SMN2, RCCX (CYP21A2, TNXB, C4A/C4B), PMS2, STRC, IKBKG, NCF1,
+NEB, F8 (intron 22 inversion), HBA1/HBA2, GBA, CYP11B1/CYP11B2, CFH/CFHR1-4, OPN1LW/OPN1MW,
+CLCNKB and TPSAB1. WGS needs at least 20x, ideally 30x. Paraphase exits 0 when a single region
+fails; such regions are missing from the JSON and logged as `Gene processing failed for` in the
+task log.
+
+<details markdown="1">
+<summary>Output files</summary>
+
+- `paraphase/`
+  - `<sample>.paraphase.json`: per region, total copy number, gene and paralog copy numbers,
+    haplotypes, and region-specific calls (for example SMN1 / SMN2 copy numbers, the F8
+    inversion, RCCX fusions) under `region_specific_info`
+  - `<sample>.paraphase.bam` and `.bai`: reads realigned to each region, tagged by haplotype
+    (for review in IGV)
+  - `<sample>_paraphase_vcfs/<sample>_<region>.vcf.gz` and `.tbi`: variants per haplotype for
+    each region
+
+</details>
+
+Paraphase is under the PacBio Software License.
 
 ### pbmerge
 

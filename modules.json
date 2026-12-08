@@ -95,6 +95,11 @@
                         "git_sha": "98403d15b0e50edae1f3fec5eae5e24982f1fade",
                         "installed_by": ["modules"]
                     },
+                    "paraphase": {
+                        "branch": "master",
+                        "git_sha": "9804fc814f848fd7100b2203e35ff6d5321d031f",
+                        "installed_by": ["modules"]
+                    },
                     "pbcpgtools/alignedbamtocpgscores": {
                         "branch": "master",
                         "git_sha": "e67cda6276a94d7eafa2d38acefd001562ad2c2b",

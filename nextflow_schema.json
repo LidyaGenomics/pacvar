@@ -404,6 +404,21 @@
             },
             "fa_icon": "fas fa-align-justify"
         },
+        "clinical_genes": {
+            "title": "Paralogous genes, pharmacogenomics and mitochondria",
+            "type": "object",
+            "fa_icon": "fas fa-dna",
+            "description": "Gene-level callers of the PacBio HiFi-human-WGS-WDL v4.1.0 (WGS workflow only).",
+            "properties": {
+                "skip_paraphase": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Skip Paraphase (paralogous genes such as SMN1/SMN2, GBA, CYP21A2, HBA1/HBA2).",
+                    "help_text": "When enabled, the WGS workflow does not run Paraphase and nothing is written under paraphase/.",
+                    "fa_icon": "fas fa-forward"
+                }
+            }
+        },
         "pre_processing": {
             "title": "Pre-processing options that are not workflow specific",
             "type": "object",
@@ -583,6 +598,9 @@
         },
         {
             "$ref": "#/$defs/repeat"
+        },
+        {
+            "$ref": "#/$defs/clinical_genes"
         }
     ]
 }

@@ -62,6 +62,10 @@
 
   > Pacific Biosciences. wdl-dockerfiles, used by HiFi-human-WGS-WDL.
 
+- [Paraphase](https://github.com/PacificBiosciences/paraphase) 4.1.0 (PacBio Software License)
+
+  > Pacific Biosciences. Paraphase: HiFi-based caller for highly homologous genes.
+
 - [pysam](https://github.com/pysam-developers/pysam)
 
   > Heger A, Jacobs K, et al. pysam: Python interface for the SAM/BAM sequence alignment and mapping format.

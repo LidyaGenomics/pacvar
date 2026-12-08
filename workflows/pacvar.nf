@@ -42,6 +42,7 @@ include { SAMTOOLS_STATS                                          } from '../mod
 include { SAMTOOLS_FLAGSTAT                                       } from '../modules/nf-core/samtools/flagstat/main'
 include { MOSDEPTH                                                } from '../modules/nf-core/mosdepth/main'
 include { BCFTOOLS_STATS                                          } from '../modules/nf-core/bcftools/stats/main'
+include { PARAPHASE                                               } from '../modules/nf-core/paraphase/main'
 
 /*
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -283,6 +284,20 @@ workflow PACVAR {
 
             ch_versions = ch_versions.mix(BAM_SV_VARIANT_CALLING.out.versions)
 
+        }
+
+        //
+        // Lidya: paralogous / segmental-duplication genes with Paraphase, as in PacBio
+        // HiFi-human-WGS-WDL v4.1.0: on the plain aligned BAM (not haplotagged), all regions
+        // (SMN1/SMN2, GBA, CYP21A2, HBA1/HBA2, PMS2, STRC, F8, ...). Carrier screening input.
+        // Published under <outdir>/paraphase/.
+        //
+        if (!params.skip_paraphase) {
+            PARAPHASE(
+                bam_bai_ch,
+                fasta,
+                [[:], []]  // no custom region config: Paraphase's built-in GRCh38 regions
+            )
         }
 
         // Co-phase all available SNV and SV calls in a single HiPhase invocation.
