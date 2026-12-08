@@ -47,7 +47,8 @@ process TRGT_PLOT {
             --vcf ${vcf} \\
             --repeat-id "\${rid}" \\
             --show motifs \\
-            --image \$out_png_motifs
+            --image \$out_png_motifs \\
+            || echo "WARN: trgt plot (motifs) failed for \${rid}, skipped" >&2
 
         trgt plot \\
             ${args} \\
@@ -57,13 +58,16 @@ process TRGT_PLOT {
             --vcf ${vcf} \\
             --repeat-id "\${rid}" \\
             --show meth \\
-            --image \$out_png_meth
+            --image \$out_png_meth \\
+            || echo "WARN: trgt plot (meth) failed for \${rid}, skipped" >&2
     done
     """
 
     stub:
-    def prefix = task.ext.prefix ?: "${meta.id}_${repeat_id}"
+    // same names as the script: <id>_<TRID>_motifs.png and <id>_<TRID>_meth.png
+    def stub_ids = repeat_id ? repeat_id.toString().tokenize(',;') : ['all']
+    def stub_pngs = stub_ids.collect { rid -> "${meta.id}_${rid}_motifs.png ${meta.id}_${rid}_meth.png" }.join(' ')
     """
-    touch ${prefix}.png
+    touch ${stub_pngs}
     """
 }

@@ -14,7 +14,7 @@ trap 'rm -rf "$OUT"' EXIT
 fail=0
 check() { # trid column expected
     local trid="$1" col="$2" want="$3" got
-    got=$(awk -F'\t' -v t="$trid" -v c="$col" 'NR==1{for(i=1;i<=NF;i++) h[$i]=i; next} $2==t{print $(h[c])}' "$OUT/S1.disease_loci.tsv")
+    got=$(awk -F'\t' -v t="$trid" -v c="$col" 'NR==1{for(i=1;i<=NF;i++) h[$i]=i; next} $(h["trid"])==t{print $(h[c])}' "$OUT/S1.disease_loci.tsv")
     if [ "$got" != "$want" ]; then
         echo "FAIL $trid $col: want '$want' got '$got'"; fail=1
     else
@@ -24,13 +24,14 @@ check() { # trid column expected
 
 # 1. Template must stay free of characters the Nextflow template engine would interpret.
 if grep -n '\\' "$SCRIPT"; then echo "FAIL: backslash in template"; fail=1; fi
-if grep -n '\$' "$SCRIPT" | grep -v '"\${vcf}", "\${thresholds}", "\${prefix}", "\${meta.id}", "\${min_support}"'; then
+if grep -n '\$' "$SCRIPT" | grep -v '"\${vcf}", "\${thresholds}", "\${prefix}", "\${meta.id}", "\${min_support}", "\${dropouts}", "\${karyotype}"'; then
     echo "FAIL: dollar sign outside the placeholder line"; fail=1
 fi
 
 # 2. Run as Nextflow would (placeholders filled in, no argv).
 sed -e "s#\${vcf}#$HERE/tiny.trgt.vcf#" -e "s#\${thresholds}#$TSV#" -e "s#\${prefix}#$OUT/S1#" \
-    -e "s#\${meta.id}#S1#" -e "s#\${min_support}#2#" "$SCRIPT" > "$OUT/rendered.py"
+    -e "s#\${meta.id}#S1#" -e "s#\${min_support}#2#" \
+    -e "s#\${dropouts}#$HERE/tiny.trgt.dropouts.txt#" -e "s#\${karyotype}#XX#" "$SCRIPT" > "$OUT/rendered.py"
 python3 "$OUT/rendered.py"
 
 rows=$(($(wc -l < "$OUT/S1.disease_loci.tsv") - 1))
@@ -48,7 +49,7 @@ check FXS_FMR1 intermediate_range 45-54
 check CANVAS_RFC1 allele1_repeat_count 0
 check CANVAS_RFC1 allele2_repeat_count 500
 check CANVAS_RFC1 status full_mutation
-check CANVAS_RFC1 flags motif_dependent_review
+check CANVAS_RFC1 flags monoallelic_recessive,motif_dependent_review
 check CHNG3_MIR7-2 allele1_status normal
 check CHNG3_MIR7-2 status full_mutation
 check ADTKD_MUC1 status no_call
@@ -65,10 +66,38 @@ check SBMA_AR status full_mutation
 check OPDM5_ABCD3 status intermediate
 check OPDM5_ABCD3 flags between_normal_and_pathogenic_ranges
 check SCA3_ATXN3 status no_call
-check SCA3_ATXN3 flags not_genotyped
+check SCA3_ATXN3 flags not_genotyped,possible_dropout
+check SCA3_ATXN3 dropout FullDropout
+check HD_HTT dropout ""
+check HD_HTT karyotype XX
+# one allele with no reads must not hide behind the other (review case: 0/0, SD 20,0)
+check SCA7_ATXN7 allele1_status normal
+check SCA7_ATXN7 allele2_status no_call
+check SCA7_ATXN7 status no_call
+check SCA7_ATXN7 flags low_support
+# find_trgt_dropouts.py: haplotype dropout at a homozygous normal call is not normal
+check FTDALS1_C9orf72 status no_call
+check FTDALS1_C9orf72 flags possible_dropout
+check FTDALS1_C9orf72 dropout HaplotypeDropout
+# phasing dropout: homozygous call = no_call, heterozygous call keeps its status
+check DM2_CNBP status no_call
+check DM2_CNBP flags possible_dropout
+check DM2_CNBP dropout PhasingDropout
+check SCA6_CACNA1A status normal
+check SCA6_CACNA1A flags phasing_dropout
+# partial genotype
+check HSAN-VIII_PRDM12 status no_call
+check HSAN-VIII_PRDM12 flags partial_genotype
+# carriers: AR, and XR in an XX sample; AD,AR is not flagged
+check GDPAG_GLS status full_mutation
+check GDPAG_GLS flags monoallelic_recessive
+check FRAXE_AFF2 status full_mutation
+check FRAXE_AFF2 flags monoallelic_recessive
+check SCA2_ATXN2 status full_mutation
+check SCA2_ATXN2 flags ""
 
 plot_ids=$(cat "$OUT/S1.disease_loci.plot_ids.txt")
-want_ids="OPDM5_ABCD3,ADTKD_MUC1,HD_HTT,CANVAS_RFC1,OLD_SCA1_ID,CHNG3_MIR7-2,DM1_DMPK,SBMA_AR,FXS_FMR1"
+want_ids="OPDM5_ABCD3,ADTKD_MUC1,HD_HTT,CANVAS_RFC1,OLD_SCA1_ID,CHNG3_MIR7-2,DM1_DMPK,SBMA_AR,FXS_FMR1,SCA6_CACNA1A,SCA7_ATXN7,DM2_CNBP,FTDALS1_C9orf72,GDPAG_GLS,SCA2_ATXN2,HSAN-VIII_PRDM12,FRAXE_AFF2"
 # order follows the thresholds TSV; compare as sets
 if [ "$(tr ',' '\n' <<< "$plot_ids" | sort)" == "$(tr ',' '\n' <<< "$want_ids" | sort)" ]; then
     echo "ok   plot ids"
@@ -77,7 +106,15 @@ else
 fi
 
 # 3. argv entry point gives the same table
-python3 "$SCRIPT" "$HERE/tiny.trgt.vcf" "$TSV" "$OUT/argv" S1 2
+python3 "$SCRIPT" "$HERE/tiny.trgt.vcf" "$TSV" "$OUT/argv" S1 2 "$HERE/tiny.trgt.dropouts.txt" XX
 cmp "$OUT/S1.disease_loci.tsv" "$OUT/argv.disease_loci.tsv" && echo "ok   argv entry point"
+
+# 4. XR carrier flag only in XX samples
+python3 "$SCRIPT" "$HERE/tiny.trgt.vcf" "$TSV" "$OUT/xy" S1 2 "$HERE/tiny.trgt.dropouts.txt" XY
+got=$(awk -F'\t' 'NR==1{for(i=1;i<=NF;i++) h[$i]=i; next} $(h["trid"])=="FRAXE_AFF2"{print $(h["flags"])}' "$OUT/xy.disease_loci.tsv")
+[ -z "$got" ] && echo "ok   FRAXE_AFF2 XY flags = ''" || { echo "FAIL FRAXE_AFF2 XY flags '$got'"; fail=1; }
+
+# 5. no dropouts file: still runs (argv without the optional inputs)
+python3 "$SCRIPT" "$HERE/tiny.trgt.vcf" "$TSV" "$OUT/nodrop" S1 2 && echo "ok   runs without a dropouts file"
 
 [ "$fail" -eq 0 ] && echo "PASS" || { echo "FAILED"; exit 1; }

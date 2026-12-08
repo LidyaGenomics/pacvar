@@ -235,6 +235,10 @@ karyotype picks the sawfish and HiFiCNV expected copy-number BED (XX or XY; an e
 `--expected_cn` is used for every sample instead) and is passed to TRGT as `--karyotype`.
 DeepVariant gets no sex input, as in the PacBio WDL.
 
+The coverage rule is for WGS only. In the `repeat` workflow (targeted PureTarget data) sex is
+not inferred: the sample-sheet `karyotype` or `sex` is used, and without one TRGT gets XX and a
+warning is logged. Nothing is written under `sex/` in that workflow.
+
 <details markdown="1">
 <summary>Output files</summary>
 
@@ -265,18 +269,36 @@ disease-locus table is written there.
 - `repeats/`
   - `<sample>.trgt.sorted.vcf.gz` and `.tbi`: TRGT genotypes, sorted and indexed
   - `<sample>.trgt.spanning.sorted.bam` and `.bai`: reads spanning each repeat
-  - `<sample>.disease_loci.tsv` (WGS only): one row per disease locus with `trid`, `gene`,
+  - `<sample>.trgt.dropouts.txt` (WGS only): PacBio `find_trgt_dropouts.py` 0.3.0 output, as
+    in the WDL (`--coverage 2`, the XX or XY ploidy BED): catalog loci where a haplotype has
+    fewer than 2 spanning reads (`FullDropout`, `HaplotypeDropout`, `PhasingDropout`) or where
+    low-quality reads were seen, with per-haplotype read counts
+  - `<sample>.disease_loci.tsv` (WGS only): one row per disease locus with `sample`,
+    `karyotype`, `trid`, `gene`,
     `disease`, `inheritance`, coordinates, reference and pathogenic motifs, `genotype`, per
     allele `length_bp`, `repeat_count` (copies of the pathogenic motif, from TRGT `MC`),
     `support_reads` and `status`, the `normal_range`, `intermediate_range`,
     `premutation_range` and `pathogenic_range` (repeat units), the locus `status`
-    (`normal`, `intermediate`, `premutation`, `full_mutation` or `no_call`), `flags` and
+    (`normal`, `intermediate`, `premutation`, `full_mutation` or `no_call`), `flags`,
+    `dropout` (the dropout type from the dropouts file, empty when none) and
     `threshold_source`. Flags: `range_not_defined` (no size-based threshold, status never
     computed), `motif_dependent_review`, `between_normal_and_pathogenic_ranges`,
-    `count_from_length`, `low_support`, `no_genotype`, `not_genotyped`,
-    `matched_by_coordinates`. A `no_call` at a disease locus means not assessable (for
-    example a possible large expansion), never normal.
-  - `plots/<sample>/`: TRGT plots per genotyped disease locus (`*_motifs.png`, `*_meth.png`)
+    `count_from_length`, `low_support` (a called allele has fewer than
+    `--trgt_min_support_reads` reads; checked per allele), `partial_genotype`,
+    `possible_dropout`, `phasing_dropout`, `monoallelic_recessive`, `no_genotype`,
+    `not_genotyped`, `matched_by_coordinates`. A `no_call` at a disease locus means not
+    assessable (for example a possible large expansion that no read spans), never normal.
+    The status is `no_call` when an allele is under the read threshold, the genotype is
+    partial, or the dropouts file reports `FullDropout` or `HaplotypeDropout`, or
+    `PhasingDropout` with a homozygous call (`possible_dropout`). A heterozygous call with
+    `PhasingDropout` keeps its status and gets `phasing_dropout`, because both alleles were
+    observed. The status is allele level (the worst allele): at an AR locus, or an XR locus
+    in an XX sample, exactly one allele in the pathogenic range is a carrier state and gets
+    `monoallelic_recessive` while the status stays `full_mutation`. Read the status together
+    with `inheritance` and `genotype`.
+  - `plots/<sample>/`: TRGT plots per genotyped disease locus (`<sample>_<TRID>_motifs.png`,
+    `<sample>_<TRID>_meth.png`). Plots are best-effort: a locus that fails to plot is skipped
+    with a warning and a failed plot task does not fail the run.
 
 Ranges come from STRchive v2.29.1 (CC-BY-4.0; credit STRchive where results are shown). They are
 curated literature estimates and need clinician sign-off before clinical display.

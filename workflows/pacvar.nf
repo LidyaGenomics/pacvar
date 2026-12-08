@@ -179,19 +179,43 @@ workflow PACVAR {
     ch_multiqc_files = ch_multiqc_files.mix(MOSDEPTH.out.global_txt.collect { it[1] })
     ch_multiqc_files = ch_multiqc_files.mix(MOSDEPTH.out.summary_txt.collect { it[1] })
 
+    def expected_cn_xx_bed = file(params.expected_cn_xx ?: "${projectDir}/assets/sawfish/expected_cn/expected_cn.hg38.XX.bed", checkIfExists: true)
+    def expected_cn_xy_bed = file(params.expected_cn_xy ?: "${projectDir}/assets/sawfish/expected_cn/expected_cn.hg38.XY.bed", checkIfExists: true)
+
     //
-    // Lidya: sex / karyotype per sample, as PacBio HiFi-human-WGS-WDL v4.1.0 does it
-    // (mosdepth chrY / autosome depth > max_norm_female_chry_depth = XY). A samplesheet
-    // `karyotype` or `sex` value overrides it. Published to <outdir>/sex/<id>.sex.{tsv,json}.
-    // ch_karyotype keeps the BAM's meta, so it joins with every per-sample channel.
+    // Lidya: sex / karyotype per sample. ch_karyotype keeps the BAM's meta, so it joins with
+    // every per-sample channel.
+    // wgs: as PacBio HiFi-human-WGS-WDL v4.1.0 does it (mosdepth chrY / autosome depth >
+    //      max_norm_female_chry_depth = XY). A samplesheet `karyotype` or `sex` value
+    //      overrides it. Published to <outdir>/sex/<id>.sex.{tsv,json}.
+    // repeat: targeted (PureTarget) data, where the whole-chromosome depth rule is not
+    //      valid, so only the samplesheet `karyotype` or `sex` is used. Without one TRGT
+    //      gets XX (its default) and a warning is logged; nothing is published under sex/.
     //
-    INFER_SEX(MOSDEPTH.out.summary_txt, params.max_norm_female_chry_depth)
-    ch_karyotype = INFER_SEX.out.karyotype.map { meta, karyotype_file -> [meta, karyotype_file.text.trim()] }
+    if (params.workflow == 'repeat') {
+        def sex_to_karyotype = ['MALE': 'XY', 'M': 'XY', 'XY': 'XY', 'FEMALE': 'XX', 'F': 'XX', 'XX': 'XX']
+        ch_karyotype = bam_bai_ch.map { meta, _bam, _bai ->
+            def karyotype = sex_to_karyotype[(meta.karyotype ?: '').toString().toUpperCase()] ?:
+                sex_to_karyotype[(meta.sex ?: '').toString().toUpperCase()]
+            if (!karyotype) {
+                log.warn("Sample ${meta.id}: no karyotype or sex in the sample sheet; the repeat workflow does not infer sex from targeted data, TRGT uses XX. chrX loci (FMR1, AR, ...) need the sample sheet value.")
+            }
+            [meta, karyotype ?: 'XX']
+        }
+    }
+    else {
+        INFER_SEX(MOSDEPTH.out.summary_txt, params.max_norm_female_chry_depth)
+        ch_karyotype = INFER_SEX.out.karyotype.map { meta, karyotype_file -> [meta, karyotype_file.text.trim()] }
+    }
+
+    // XX or XY expected-copy-number BED per sample, by karyotype. It is the ploidy BED for
+    // TRGT dropouts (must match TRGT --karyotype), and the sawfish / HiFiCNV BED below.
+    ch_karyotype_ploidy = ch_karyotype.map { meta, karyotype ->
+        [meta, karyotype, karyotype == 'XY' ? expected_cn_xy_bed : expected_cn_xx_bed]
+    }
 
     // Expected copy number per sample for sawfish / HiFiCNV: an explicit --expected_cn wins
     // for every sample, else the XX or XY BED by karyotype.
-    def expected_cn_xx_bed = file(params.expected_cn_xx ?: "${projectDir}/assets/sawfish/expected_cn/expected_cn.hg38.XX.bed", checkIfExists: true)
-    def expected_cn_xy_bed = file(params.expected_cn_xy ?: "${projectDir}/assets/sawfish/expected_cn/expected_cn.hg38.XY.bed", checkIfExists: true)
     ch_expected_cn = ch_karyotype
         .combine(expected_cn)
         .map { meta, karyotype, _meta_cn, override_bed ->
@@ -406,7 +430,7 @@ workflow PACVAR {
             trgt_bam_bai_ch = hiphase_enabled ? phased_bam_bai_ch : bam_bai_ch
 
             REPEAT_CHARACTERIZATION(
-                trgt_bam_bai_ch.join(ch_karyotype),
+                trgt_bam_bai_ch.join(ch_karyotype_ploidy),
                 fasta,
                 fasta_fai,
                 channel.value([[id: trgt_catalog_file.baseName], trgt_catalog_file]),
@@ -426,11 +450,11 @@ workflow PACVAR {
 
     if (params.workflow == 'repeat') {
         // characterize repeats: panel catalog from --intervals (else the TRGT catalog),
-        // karyotype from INFER_SEX (samplesheet value wins), no disease-locus table
+        // karyotype from the samplesheet only (see above), no disease-locus table
         repeat_catalog_ch = params.intervals ? intervals : channel.value([[id: trgt_catalog_file.baseName], trgt_catalog_file])
 
         REPEAT_CHARACTERIZATION(
-            bam_bai_ch.join(ch_karyotype),
+            bam_bai_ch.join(ch_karyotype_ploidy),
             fasta,
             fasta_fai,
             repeat_catalog_ch,

@@ -2,6 +2,8 @@
 // One row per locus in the thresholds TSV (assets/repeats/disease_loci_thresholds.hg38.tsv):
 // allele lengths, pathogenic-motif repeat counts, support reads, the STRchive ranges and a
 // status (normal, intermediate, premutation, full_mutation, no_call). Genesus shows this table.
+// A disease locus listed by TRGT_DROPOUTS (find_trgt_dropouts.py) or with an allele below
+// min_support reads is never reported as normal.
 // The logic lives in templates/trgt_disease_summary.py (unit test in tests/).
 process TRGT_DISEASE_SUMMARY {
     tag "$meta.id"
@@ -10,7 +12,7 @@ process TRGT_DISEASE_SUMMARY {
     container 'biocontainers/python:3.12.12'
 
     input:
-    tuple val(meta), path(vcf), path(tbi)
+    tuple val(meta), path(vcf), path(tbi), path(dropouts), val(karyotype)
     path(thresholds)
     val(min_support)
 
@@ -29,7 +31,7 @@ process TRGT_DISEASE_SUMMARY {
     stub:
     prefix = task.ext.prefix ?: "${meta.id}"
     """
-    printf 'sample\\ttrid\\tgene\\tstatus\\n${meta.id}\\tHD_HTT\\tHTT\\tnormal\\n' > ${prefix}.disease_loci.tsv
+    printf 'sample\\tkaryotype\\ttrid\\tgene\\tstatus\\n${meta.id}\\t${karyotype}\\tHD_HTT\\tHTT\\tnormal\\n' > ${prefix}.disease_loci.tsv
     echo 'HD_HTT,FXS_FMR1' > ${prefix}.disease_loci.plot_ids.txt
     """
 }

@@ -58,6 +58,14 @@
 
   > Pacific Biosciences. TRGT: Tandem repeat genotyping tool for PacBio long-read sequencing data.
 
+- [find_trgt_dropouts.py](https://github.com/PacificBiosciences/wdl-dockerfiles/blob/1d99ff2f731c2a934f35e7ac41424acc0bc652eb/docker/trgt/scripts/find_trgt_dropouts.py) 0.3.0 (TRGT coverage dropouts, BSD-3-Clause-Clear, copy in `bin/` with its licence)
+
+  > Pacific Biosciences. wdl-dockerfiles, used by HiFi-human-WGS-WDL.
+
+- [pysam](https://github.com/pysam-developers/pysam)
+
+  > Heger A, Jacobs K, et al. pysam: Python interface for the SAM/BAM sequence alignment and mapping format.
+
 - [STRchive](https://github.com/dashnowlab/STRchive) (repeat-disease catalog and thresholds, CC-BY-4.0)
 
   > Hiatt L, Weisburd B, Dolzhenko E, et al. STRchive: a dynamic resource detailing population-level and locus-specific insights at tandem repeat disease loci. Genome Medicine. 2025. doi: 10.1186/s13073-025-01454-4

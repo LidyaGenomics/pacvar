@@ -4,20 +4,23 @@ include { BCFTOOLS_SORT                          } from '../../../modules/nf-cor
 include { BCFTOOLS_INDEX                         } from '../../../modules/nf-core/bcftools/index/main'
 include { SAMTOOLS_SORT  as SAMTOOLS_SORT_TRGT   } from '../../../modules/nf-core/samtools/sort/main'
 include { SAMTOOLS_INDEX as SAMTOOLS_INDEX_TRGT  } from '../../../modules/nf-core/samtools/index/main'
+include { TRGT_DROPOUTS                          } from '../../../modules/local/trgt_dropouts/main'
 include { TRGT_DISEASE_SUMMARY                   } from '../../../modules/local/trgt_disease_summary/main'
 
 //
 // TRGT genotype, sorted and indexed VCF and spanning BAM, plots.
 // Used by both workflows:
 //   wgs:    catalog = params.trgt_catalog (STRchive disease loci by default), the disease-locus
-//           table is written and only the disease loci TRGT genotyped are plotted.
+//           table is written and only the disease loci TRGT genotyped are plotted. PacBio's
+//           find_trgt_dropouts.py (--coverage 2, XX / XY ploidy BED, as in WDL v4.1.0) runs
+//           on the spanning BAM and feeds the table, so a dropped allele is never "normal".
 //   repeat: catalog = params.intervals (PureTarget panel), no table, plots for
 //           meta.repeat_id / params.repeat_id (every catalog locus when both are empty).
 //
 workflow REPEAT_CHARACTERIZATION {
 
     take:
-    bam_bai_karyotype   // channel: [ val(meta), path(bam), path(bai), val(karyotype XX|XY) ]
+    bam_bai_karyotype   // channel: [ val(meta), path(bam), path(bai), val(karyotype XX|XY), path(ploidy bed XX|XY) ]
     fasta               // channel: [ val(meta), path(fasta) ]
     fasta_fai           // channel: [ val(meta), path(fai) ]
     catalog             // channel: [ val(meta), path(bed) ] TRGT repeat catalog
@@ -27,7 +30,7 @@ workflow REPEAT_CHARACTERIZATION {
     main:
     // no fail-reads rescue yet: [meta, bam, bai, fail_bam, fail_bai, karyotype]
     TRGT_GENOTYPE(
-        bam_bai_karyotype.map { meta, bam, bai, karyotype -> [meta, bam, bai, [], [], karyotype] },
+        bam_bai_karyotype.map { meta, bam, bai, karyotype, _ploidy_bed -> [meta, bam, bai, [], [], karyotype] },
         fasta,
         fasta_fai,
         catalog)
@@ -55,9 +58,21 @@ workflow REPEAT_CHARACTERIZATION {
     bam_bai_vcf_tbi_ch = spanning_bam_bai_ch.join(vcf_tbi_ch)
 
     if (disease_thresholds) {
+        // Lidya: coverage dropouts (PacBio WDL v4.1.0: --coverage 2, sample ploidy BED)
+        TRGT_DROPOUTS(
+            spanning_bam_bai_ch.join(bam_bai_karyotype.map { meta, _bam, _bai, _karyotype, ploidy_bed -> [meta, ploidy_bed] }),
+            catalog,
+            2)
+
         // Lidya: per-sample disease-locus table; plot only the disease loci TRGT genotyped
-        TRGT_DISEASE_SUMMARY(vcf_tbi_ch, disease_thresholds, min_support)
+        TRGT_DISEASE_SUMMARY(
+            vcf_tbi_ch
+                .join(TRGT_DROPOUTS.out.dropouts)
+                .join(bam_bai_karyotype.map { meta, _bam, _bai, karyotype, _ploidy_bed -> [meta, karyotype] }),
+            disease_thresholds,
+            min_support)
         disease_tsv_ch = TRGT_DISEASE_SUMMARY.out.tsv
+        dropouts_ch = TRGT_DROPOUTS.out.dropouts
 
         plot_input_ch = bam_bai_vcf_tbi_ch
             .join(TRGT_DISEASE_SUMMARY.out.plot_ids.map { meta, ids -> [meta, ids.text.trim()] })
@@ -65,6 +80,7 @@ workflow REPEAT_CHARACTERIZATION {
     }
     else {
         disease_tsv_ch = channel.empty()
+        dropouts_ch = channel.empty()
 
         //add repeat_id to channel: sample sheet first, then params.repeat_id, else every locus
         plot_input_ch = bam_bai_vcf_tbi_ch.map { meta, bam, bai, vcf, tbi ->
@@ -81,5 +97,6 @@ workflow REPEAT_CHARACTERIZATION {
     vcf          = vcf_tbi_ch            // channel: [ val(meta), path(vcf.gz), path(tbi) ]
     spanning_bam = spanning_bam_bai_ch   // channel: [ val(meta), path(bam), path(bai) ]
     disease_tsv  = disease_tsv_ch        // channel: [ val(meta), path(tsv) ]
+    dropouts     = dropouts_ch           // channel: [ val(meta), path(txt) ]
     plots        = TRGT_PLOT.out.plot    // channel: [ val(meta), path(png) ]
 }

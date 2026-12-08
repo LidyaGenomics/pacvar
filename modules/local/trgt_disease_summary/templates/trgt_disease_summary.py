@@ -3,8 +3,9 @@
 # Lidya: one row per known repeat-disease locus from a TRGT VCF.
 #
 # Inputs: TRGT genotype VCF (sorted, bgzipped or plain), the thresholds TSV
-# (assets/repeats/disease_loci_thresholds.hg38.tsv), output prefix, sample name and the
-# minimum number of supporting reads for a call.
+# (assets/repeats/disease_loci_thresholds.hg38.tsv), output prefix, sample name, the
+# minimum number of supporting reads per allele, the find_trgt_dropouts.py TSV and the
+# sample karyotype (XX / XY).
 # Outputs: <prefix>.disease_loci.tsv and <prefix>.disease_loci.plot_ids.txt (comma-joined
 # TRIDs that TRGT genotyped, for plotting).
 #
@@ -12,6 +13,22 @@
 # STRchive ranges are in repeat units of the pathogenic motif, not in bp. Motifs match when
 # one is a rotation of the other, with N as a wildcard. If no catalog motif matches, the
 # count falls back to allele length / motif length and the row is flagged.
+#
+# A dropped allele must never look normal (a large expansion that no read spans leaves only
+# the normal allele in the VCF). So the locus status is no_call when:
+#   - any called allele has fewer than min_support reads (flag low_support),
+#   - the genotype is partial, for example 0/. (flag partial_genotype),
+#   - find_trgt_dropouts.py reports FullDropout or HaplotypeDropout (flag possible_dropout),
+#   - it reports PhasingDropout (reads present but not assigned to haplotypes) and the call
+#     is homozygous, so a second, unseen allele cannot be excluded (flag possible_dropout).
+#     A heterozygous call with PhasingDropout keeps its status with the flag phasing_dropout,
+#     because both alleles were observed.
+# The dropout type is written to the dropout column in every case.
+#
+# The locus status is the worst allele status (allele level). At an AR locus, or an XR locus
+# in an XX sample, exactly one allele in the pathogenic range is a carrier state: the status
+# stays full_mutation and the flag monoallelic_recessive says so. Read the status together
+# with inheritance and genotype.
 #
 # This file is a Nextflow template: it must contain no dollar signs and no backslashes, so
 # TAB and newline are written as chr(9) and chr(10).
@@ -25,13 +42,15 @@ NL = chr(10)
 STATUS_RANK = {"no_call": 0, "normal": 1, "intermediate": 2, "premutation": 3, "full_mutation": 4}
 
 OUT_COLUMNS = [
-    "sample", "trid", "gene", "disease", "inheritance", "chrom", "start", "end",
+    "sample", "karyotype", "trid", "gene", "disease", "inheritance", "chrom", "start", "end",
     "reference_motif", "pathogenic_motifs", "genotype",
     "allele1_length_bp", "allele1_repeat_count", "allele1_support_reads", "allele1_status",
     "allele2_length_bp", "allele2_repeat_count", "allele2_support_reads", "allele2_status",
     "normal_range", "intermediate_range", "premutation_range", "pathogenic_range",
-    "status", "flags", "threshold_source",
+    "status", "flags", "dropout", "threshold_source",
 ]
+
+DROPOUT_NO_CALL = ("FullDropout", "HaplotypeDropout")
 
 
 def to_int(value):
@@ -126,6 +145,35 @@ def read_vcf(path, sample_name):
     return records
 
 
+def parse_label_id(label):
+    for part in label.split(";"):
+        if part.startswith("ID="):
+            return part[3:]
+    return label
+
+
+def read_dropouts(path):
+    """find_trgt_dropouts.py output: TRID -> dropout type ('' when only fail reads)."""
+    dropouts = {}
+    if not path or path in ("-", "NO_FILE", "[]"):
+        return dropouts
+    with open(path) as handle:
+        header = None
+        for line in handle:
+            line = line.rstrip(NL)
+            if not line:
+                continue
+            cols = line.split(TAB)
+            if header is None:
+                header = cols
+                continue
+            row = dict(zip(header, cols))
+            trid = parse_label_id(row.get("trid", ""))
+            if trid:
+                dropouts[trid] = row.get("dropout", "").strip()
+    return dropouts
+
+
 def find_record(locus, by_trid, records):
     rec = by_trid.get(locus["trid"])
     if rec is not None:
@@ -140,11 +188,15 @@ def find_record(locus, by_trid, records):
     return None, False
 
 
+def gt_alleles(gt):
+    return [a for a in gt.replace("|", "/").split("/") if a != ""]
+
+
 def allele_counts(rec, locus):
     """Per allele: (length_bp, repeat_count, support, counted_from_length)."""
     fmt = rec["fmt"]
     gt = fmt.get("GT", ".")
-    called = [a for a in gt.replace("|", "/").split("/") if a not in (".", "")]
+    called = [a for a in gt_alleles(gt) if a != "."]
     if not called:
         return gt, []
     lengths = fmt.get("AL", "").split(",")
@@ -198,9 +250,18 @@ def classify(count, locus, flags):
     return "normal"
 
 
-def summarise(vcf_path, thresholds_path, prefix, sample_name, min_support):
+def is_recessive_for(inheritance, karyotype):
+    modes = set(m.strip() for m in inheritance.split(",") if m.strip())
+    if modes == set(["AR"]):
+        return True
+    return modes == set(["XR"]) and karyotype == "XX"
+
+
+def summarise(vcf_path, thresholds_path, prefix, sample_name, min_support,
+              dropouts_path="", karyotype=""):
     loci = read_thresholds(thresholds_path)
     records = read_vcf(vcf_path, sample_name)
+    dropouts = read_dropouts(dropouts_path)
     by_trid = {r["trid"]: r for r in records}
     plot_ids = []
     rows = []
@@ -213,6 +274,8 @@ def summarise(vcf_path, thresholds_path, prefix, sample_name, min_support):
         rec, by_coord = find_record(locus, by_trid, records)
         genotype = ""
         alleles = []
+        # the dropouts TSV uses the catalog TRID, which is the VCF TRID
+        dropout = dropouts.get(rec["trid"] if rec is not None else locus["trid"], "")
         if rec is None:
             flags.add("not_genotyped")
         else:
@@ -224,19 +287,39 @@ def summarise(vcf_path, thresholds_path, prefix, sample_name, min_support):
             else:
                 plot_ids.append(rec["trid"])
         statuses = []
-        total_support = 0
         for length, count, support, from_length in alleles:
             if from_length:
                 flags.add("count_from_length")
-            total_support += support or 0
-            statuses.append(classify(count, locus, flags))
-        if alleles and total_support < min_support:
-            flags.add("low_support")
-            statuses = ["no_call" for _ in statuses]
-        if not alleles or "range_not_defined" in flags or "no_call" in statuses:
+            allele_status = classify(count, locus, flags)
+            if support is None or support < min_support:
+                # applied per allele: one allele with no reads must not hide behind the other
+                flags.add("low_support")
+                allele_status = "no_call"
+            statuses.append(allele_status)
+        tokens = gt_alleles(genotype)
+        if alleles and "." in tokens:
+            flags.add("partial_genotype")
+        called_idx = [a for a in tokens if a != "."]
+        homozygous = len(called_idx) >= 2 and len(set(called_idx)) == 1
+        dropout_no_call = False
+        if dropout in DROPOUT_NO_CALL:
+            dropout_no_call = True
+        elif dropout == "PhasingDropout":
+            if homozygous or len(alleles) < 2:
+                dropout_no_call = True
+            else:
+                flags.add("phasing_dropout")
+        if dropout_no_call:
+            flags.add("possible_dropout")
+        if (not alleles or "range_not_defined" in flags or "no_call" in statuses
+                or "partial_genotype" in flags or dropout_no_call):
             status = "no_call"
         else:
             status = max(statuses, key=lambda s: STATUS_RANK[s])
+        if (status == "full_mutation" and len(statuses) == 2
+                and statuses.count("full_mutation") == 1
+                and is_recessive_for(locus.get("inheritance", ""), karyotype)):
+            flags.add("monoallelic_recessive")
 
         def allele_field(i, j):
             if i >= len(alleles):
@@ -246,6 +329,7 @@ def summarise(vcf_path, thresholds_path, prefix, sample_name, min_support):
 
         row = {
             "sample": sample_name,
+            "karyotype": karyotype,
             "trid": locus["trid"],
             "gene": locus.get("gene", ""),
             "disease": locus.get("disease", ""),
@@ -271,6 +355,7 @@ def summarise(vcf_path, thresholds_path, prefix, sample_name, min_support):
             "pathogenic_range": fmt_range(locus["pathogenic_min"], locus["pathogenic_max"]),
             "status": status,
             "flags": ",".join(sorted(flags)),
+            "dropout": dropout,
             "threshold_source": locus.get("threshold_source", ""),
         }
         rows.append(row)
@@ -285,14 +370,17 @@ def summarise(vcf_path, thresholds_path, prefix, sample_name, min_support):
 
 def main(argv):
     if len(argv) < 4:
-        sys.stderr.write("usage: trgt_disease_summary.py <vcf> <thresholds.tsv> <prefix> <sample> [min_support]" + NL)
+        sys.stderr.write("usage: trgt_disease_summary.py <vcf> <thresholds.tsv> <prefix> <sample>"
+                         " [min_support] [dropouts.tsv] [karyotype]" + NL)
         return 2
     min_support = int(argv[4]) if len(argv) > 4 and argv[4] else 2
-    summarise(argv[0], argv[1], argv[2], argv[3], min_support)
+    dropouts_path = argv[5] if len(argv) > 5 else ""
+    karyotype = argv[6] if len(argv) > 6 else ""
+    summarise(argv[0], argv[1], argv[2], argv[3], min_support, dropouts_path, karyotype)
     return 0
 
 
 if __name__ == "__main__":
     if len(sys.argv) > 1:
         sys.exit(main(sys.argv[1:]))
-    sys.exit(main(["${vcf}", "${thresholds}", "${prefix}", "${meta.id}", "${min_support}"]))
+    sys.exit(main(["${vcf}", "${thresholds}", "${prefix}", "${meta.id}", "${min_support}", "${dropouts}", "${karyotype}"]))

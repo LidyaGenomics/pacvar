@@ -25,7 +25,9 @@ You will need to create a samplesheet with information about the samples you wou
 Optional columns: `fail` (failed-reads BAM, repeat workflow), `repeat_id` (loci to plot, repeat
 workflow), `karyotype` (`XX` / `XY`) and `sex` (`male` / `female`, also `M` / `F` / `XX` / `XY`).
 `karyotype` or `sex` overrides the sex inferred from coverage (see `sex/` in the output docs);
-`karyotype` wins when both are given.
+`karyotype` wins when both are given. The `repeat` workflow (targeted data) does not infer sex:
+give `karyotype` or `sex` there, otherwise TRGT treats the sample as XX (chrX loci such as FMR1
+and AR are then genotyped as diploid) and a warning is logged.
 
 ### Example samplesheet
 

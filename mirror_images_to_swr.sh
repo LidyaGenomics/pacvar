@@ -56,6 +56,8 @@ IMAGES=(
     "quay.io/nf-core/ubuntu:22.04"
     # Lidya local python steps (sex inference, TRGT disease-locus table)
     "quay.io/biocontainers/python:3.12.12"
+    # PacBio find_trgt_dropouts.py (TRGT coverage dropouts) needs pysam
+    "quay.io/biocontainers/pysam:0.24.1--py312hf5ad864_0"
     # QC
     "community.wave.seqera.io/library/fastqc:0.13.0--b342db7b694c9af4"
     "community.wave.seqera.io/library/multiqc:1.35--c17fb751507e9dfc"
