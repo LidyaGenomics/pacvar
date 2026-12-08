@@ -90,6 +90,11 @@
                         "git_sha": "e753770db613ce014b3c4bc94f6cba443427b726",
                         "installed_by": ["modules"]
                     },
+                    "mitorsaw/haplotype": {
+                        "branch": "master",
+                        "git_sha": "fdf16d9e6fc320e625cc9804cd790c99a5a75289",
+                        "installed_by": ["modules"]
+                    },
                     "multiqc": {
                         "branch": "master",
                         "git_sha": "98403d15b0e50edae1f3fec5eae5e24982f1fade",

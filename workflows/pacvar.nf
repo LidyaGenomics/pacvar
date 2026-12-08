@@ -44,6 +44,7 @@ include { MOSDEPTH                                                } from '../mod
 include { BCFTOOLS_STATS                                          } from '../modules/nf-core/bcftools/stats/main'
 include { PARAPHASE                                               } from '../modules/nf-core/paraphase/main'
 include { PBSTARPHASE_DIPLOTYPE                                   } from '../modules/local/pbstarphase/diplotype/main'
+include { MITORSAW_HAPLOTYPE                                      } from '../modules/nf-core/mitorsaw/haplotype/main'
 
 /*
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -298,6 +299,20 @@ workflow PACVAR {
                 bam_bai_ch,
                 fasta,
                 [[:], []]  // no custom region config: Paraphase's built-in GRCh38 regions
+            )
+        }
+
+        //
+        // Lidya: mitochondrial variants with heteroplasmy (MitorSaw), as in PacBio
+        // HiFi-human-WGS-WDL v4.1.0: on the plain aligned BAM; the reference must contain chrM.
+        // Published under <outdir>/mito/.
+        //
+        if (!params.skip_mitorsaw) {
+            MITORSAW_HAPLOTYPE(
+                bam_bai_ch,
+                fasta_with_fai_ch,
+                true,   // haplotype statistics JSON (--output-hap-stats), as the WDL
+                false   // no debug output
             )
         }
 

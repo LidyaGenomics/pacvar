@@ -432,6 +432,13 @@
                     "description": "pb-StarPhase database (pbstarphase_<date>.json.gz). Without it pb-StarPhase is skipped with a warning.",
                     "help_text": "Use the database released with the pb-StarPhase version in the container: pbstarphase 2.3.0 pairs with pbstarphase_20261030.json.gz from https://github.com/PacificBiosciences/pb-StarPhase/raw/refs/tags/v2.3.0/data/v2.3.0/pbstarphase_20261030.json.gz (sha256 e36bc04b443ac594fa66b2b2b717fe889f140df1d563e0b52df59e46c0b1e875).",
                     "fa_icon": "far fa-file-code"
+                },
+                "skip_mitorsaw": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Skip MitorSaw (mitochondrial variants with heteroplasmy).",
+                    "help_text": "When enabled, the WGS workflow does not run MitorSaw and nothing is written under mito/. MitorSaw needs chrM in the reference.",
+                    "fa_icon": "fas fa-forward"
                 }
             }
         },

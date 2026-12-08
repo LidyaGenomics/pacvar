@@ -70,6 +70,10 @@
 
   > Pacific Biosciences. pb-StarPhase: phase-aware pharmacogenomic diplotyper for PacBio sequencing data.
 
+- [MitorSaw](https://github.com/PacificBiosciences/mitorsaw) 0.2.14 (PacBio Software License, research use only)
+
+  > Pacific Biosciences. MitorSaw: mitochondrial variant caller for PacBio HiFi reads.
+
 - [pysam](https://github.com/pysam-developers/pysam)
 
   > Heger A, Jacobs K, et al. pysam: Python interface for the SAM/BAM sequence alignment and mapping format.

@@ -32,6 +32,7 @@ The pipeline is built using [Nextflow](https://www.nextflow.io/) and processes d
   - [Ensembl VEP](#ensembl-vep) - Ensembl Variant Effect Predictor used for SNVs, SVs, and CNVs annotation
   - [TRGT](#trgt) - Genotype known repeat-disease loci, disease-locus table and plots (`--skip_trgt` to turn off)
   - [Paraphase](#paraphase) - Paralogous genes (SMN1/SMN2, GBA, CYP21A2, HBA1/HBA2, ...) (`--skip_paraphase` to turn off)
+  - [MitorSaw](#mitorsaw) - Mitochondrial variants with heteroplasmy (`--skip_mitorsaw` to turn off)
   - [pb-StarPhase](#pb-starphase) - Pharmacogenomic diplotypes (CPIC genes, CYP2D6, HLA) (`--starphase_db` needed; `--skip_starphase` to turn off)
 - Repeat workflow
   - [TRGT](#trgt) - Genotype and plot tandem repeats
@@ -363,6 +364,28 @@ its outside-call input if phenotypes and CPIC recommendations are added later.
 
 pb-StarPhase is under the PacBio Software License; the database carries CPIC, PharmVar and
 IMGT/HLA terms.
+
+### MitorSaw
+
+[MitorSaw](https://github.com/PacificBiosciences/mitorsaw) 0.2.14 calls mitochondrial (chrM)
+variants from HiFi reads, both homoplasmic and heteroplasmic, by building mtDNA haplotypes and
+remapping reads away from nuclear mitochondrial segments (NUMTs). Lidya addition, as in PacBio
+HiFi-human-WGS-WDL v4.1.0: it runs on the aligned BAM (not the haplotagged one) with the
+default settings (heteroplasmy floor `--minimum-maf 0.10`, at least 3 reads per haplotype); the
+reference must contain `chrM`. MitorSaw is marked pre-release / research use only by PacBio.
+
+<details markdown="1">
+<summary>Output files</summary>
+
+- `mito/`
+  - `<sample>.mitorsaw.vcf.gz` and `.tbi`: chrM variants with `GT`, `AD` and the heteroplasmy
+    fraction `VAF` (= alternate AD / (reference AD + alternate AD))
+  - `<sample>.mitorsaw.json`: haplotype statistics (haplotypes, their fractions and
+    fingerprints, `unexplained_cost`)
+
+</details>
+
+MitorSaw is under the PacBio Software License.
 
 ### pbmerge
 

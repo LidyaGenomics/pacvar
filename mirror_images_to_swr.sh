@@ -51,6 +51,8 @@ IMAGES=(
     "community.wave.seqera.io/library/minimap2_paraphase_samtools:a8b6d83e5ede5c2a"
     # pharmacogenomics (pb-StarPhase 2.3.0; binary only, the database is a reference file)
     "quay.io/biocontainers/pbstarphase:2.3.0--h9ee0642_0"
+    # mitochondria (MitorSaw 0.2.14)
+    "quay.io/biocontainers/mitorsaw:0.2.14--h9ee0642_0"
     # annotation
     "community.wave.seqera.io/library/ensembl-vep_perl-math-cdf:1e13f65f931a6954"
     # VCF handling
