@@ -90,6 +90,21 @@ genome: 'GATK.GRCh38'
 
 You can also generate such `YAML`/`JSON` files via [nf-core/launch](https://nf-co.re/launch).
 
+### Pharmacogenomics database (pb-StarPhase)
+
+pb-StarPhase needs its database, which the bioconda image does not contain. Download the file
+released with the pb-StarPhase version in the container (2.3.0) and pass it with
+`--starphase_db`; without it pb-StarPhase is skipped with a warning (the `k8s` profile turns it
+off until the file is on a volume):
+
+```bash
+curl -L -o pbstarphase_20261030.json.gz \
+  https://github.com/PacificBiosciences/pb-StarPhase/raw/refs/tags/v2.3.0/data/v2.3.0/pbstarphase_20261030.json.gz
+# sha256 e36bc04b443ac594fa66b2b2b717fe889f140df1d563e0b52df59e46c0b1e875
+```
+
+pb-StarPhase runs after HiPhase, so phasing (`--skip_phase false`) and SNV calling must be on.
+
 ### Updating the pipeline
 
 When you run the above command, Nextflow automatically pulls the pipeline code from GitHub and stores it as a cached version. When running the pipeline after this, it will always use the cached version if available - even if the pipeline has been updated since. To make sure that you're running the latest version of the pipeline, make sure that you regularly update the cached version of the pipeline:

@@ -66,6 +66,10 @@
 
   > Pacific Biosciences. Paraphase: HiFi-based caller for highly homologous genes.
 
+- [pb-StarPhase](https://github.com/PacificBiosciences/pb-StarPhase) 2.3.0, database 20261030 (PacBio Software License; database from CPIC, PharmVar and IMGT/HLA)
+
+  > Pacific Biosciences. pb-StarPhase: phase-aware pharmacogenomic diplotyper for PacBio sequencing data.
+
 - [pysam](https://github.com/pysam-developers/pysam)
 
   > Heger A, Jacobs K, et al. pysam: Python interface for the SAM/BAM sequence alignment and mapping format.

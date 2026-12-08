@@ -32,6 +32,7 @@ The pipeline is built using [Nextflow](https://www.nextflow.io/) and processes d
   - [Ensembl VEP](#ensembl-vep) - Ensembl Variant Effect Predictor used for SNVs, SVs, and CNVs annotation
   - [TRGT](#trgt) - Genotype known repeat-disease loci, disease-locus table and plots (`--skip_trgt` to turn off)
   - [Paraphase](#paraphase) - Paralogous genes (SMN1/SMN2, GBA, CYP21A2, HBA1/HBA2, ...) (`--skip_paraphase` to turn off)
+  - [pb-StarPhase](#pb-starphase) - Pharmacogenomic diplotypes (CPIC genes, CYP2D6, HLA) (`--starphase_db` needed; `--skip_starphase` to turn off)
 - Repeat workflow
   - [TRGT](#trgt) - Genotype and plot tandem repeats
   - [SAMTools sort](#samtools) - Sort BAM files
@@ -338,6 +339,30 @@ task log.
 </details>
 
 Paraphase is under the PacBio Software License.
+
+### pb-StarPhase
+
+[pb-StarPhase](https://github.com/PacificBiosciences/pb-StarPhase) 2.3.0 calls
+pharmacogenomic star-allele diplotypes. Lidya addition, as in PacBio HiFi-human-WGS-WDL v4.1.0:
+it runs after HiPhase on the phased SNV VCF, the phased SV VCF (when SVs were called; enables
+SV-aware calls such as gene deletions) and the haplotagged BAM (enables HLA and CYP2D6 typing),
+with the database from `--starphase_db`. The database `pbstarphase_20261030.json.gz` covers 35
+genes: 23 CPIC variant-based genes, 11 HLA genes and CYP2D6 (CPIC API 2026-10-30, PharmVar
+6.2.29, IMGT/HLA 3.66.0). PharmCAT is not run (the WDL dropped it in v4.0.0); the TSV below is
+its outside-call input if phenotypes and CPIC recommendations are added later.
+
+<details markdown="1">
+<summary>Output files</summary>
+
+- `pgx/`
+  - `<sample>.pbstarphase.json`: database metadata and, per gene, the diplotypes, inexact
+    diplotypes, the variants that support them, and HLA / CYP2D6 mapping details
+  - `<sample>.pbstarphase.tsv`: PharmCAT outside-call format (`#gene<TAB>diplotype`)
+
+</details>
+
+pb-StarPhase is under the PacBio Software License; the database carries CPIC, PharmVar and
+IMGT/HLA terms.
 
 ### pbmerge
 

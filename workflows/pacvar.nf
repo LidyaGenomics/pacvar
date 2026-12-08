@@ -43,6 +43,7 @@ include { SAMTOOLS_FLAGSTAT                                       } from '../mod
 include { MOSDEPTH                                                } from '../modules/nf-core/mosdepth/main'
 include { BCFTOOLS_STATS                                          } from '../modules/nf-core/bcftools/stats/main'
 include { PARAPHASE                                               } from '../modules/nf-core/paraphase/main'
+include { PBSTARPHASE_DIPLOTYPE                                   } from '../modules/local/pbstarphase/diplotype/main'
 
 /*
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -451,6 +452,37 @@ workflow PACVAR {
                 channel.value([[id: trgt_catalog_file.baseName], trgt_catalog_file]),
                 trgt_thresholds_file,
                 params.trgt_min_support_reads)
+        }
+
+        //
+        // Lidya: pharmacogenomic diplotypes with pb-StarPhase, as in PacBio HiFi-human-WGS-WDL
+        // v4.1.0: after HiPhase, on the phased SNV VCF, the phased SV VCF (when SVs were
+        // called) and the haplotagged BAM (HLA, CYP2D6). Needs --starphase_db (the PacBio
+        // container bakes the database in; the bioconda one does not). Without it the step is
+        // skipped with a warning, so runs and test profiles without PGx keep working.
+        // Published under <outdir>/pgx/.
+        //
+        if (!params.skip_starphase) {
+            if (!params.starphase_db) {
+                log.warn("pb-StarPhase skipped: no --starphase_db (pbstarphase_<date>.json.gz, see docs/usage.md). Pass it, or --skip_starphase true to silence this.")
+            }
+            else if (!hiphase_enabled || params.skip_snp) {
+                log.warn("pb-StarPhase skipped: it needs the HiPhase-phased SNV VCF (phasing and SNV calling must be on).")
+            }
+            else {
+                starphase_sv_ch = params.skip_sv
+                    ? HIPHASE.out.vcfs.map { meta, _vcf -> [meta, [], []] }
+                    : HIPHASE.out.sv_vcfs.join(HIPHASE.out.sv_vcfs_indexes)
+
+                PBSTARPHASE_DIPLOTYPE(
+                    HIPHASE.out.vcfs
+                        .join(HIPHASE.out.vcfs_indexes)
+                        .join(starphase_sv_ch)
+                        .join(phased_bam_bai_ch),
+                    fasta_with_fai_ch,
+                    file(params.starphase_db, checkIfExists: true)
+                )
+            }
         }
 
         if (!params.skip_fiberseq) {
