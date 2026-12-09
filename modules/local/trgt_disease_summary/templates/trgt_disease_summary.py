@@ -4,9 +4,21 @@
 #
 # Inputs: TRGT genotype VCF (sorted, bgzipped or plain), the thresholds TSV
 # (assets/repeats/disease_loci_thresholds.hg38.tsv), output prefix, sample name, the
-# minimum number of supporting reads per allele, the find_trgt_dropouts.py TSV and the
-# sample karyotype (XX / XY).
-# Outputs: <prefix>.disease_loci.tsv and <prefix>.disease_loci.plot_ids.txt (comma-joined
+# minimum number of supporting reads per allele, the find_trgt_dropouts.py TSV, the
+# sample karyotype (XX / XY) and the TRGT catalog the VCF was made with (BED, plain or gz).
+#
+# Catalog matching (works with the shipped 82-locus STRchive catalog and with PacBio's
+# genome-wide adotto_strchive_20250827 catalog, which embeds STRchive v2.4.4 IDs):
+#   1. the catalog TRID equals the thresholds TRID,
+#   2. else it equals an older STRchive ID of the same locus (PREVIOUS_IDS, flag
+#      matched_by_previous_id),
+#   3. else the catalog locus on the same chromosome that overlaps the disease locus most,
+#      if it covers at least half of it (flag matched_by_coordinates).
+# A disease locus with no catalog match gets status not_in_catalog: TRGT was never asked
+# to genotype it, which is different from a no_call. Without a catalog the VCF records are
+# used as the catalog (no not_in_catalog then: a missing locus is not_genotyped).
+# Outputs: <prefix>.disease_loci.tsv (status normal, intermediate, premutation,
+# full_mutation, no_call or not_in_catalog) and <prefix>.disease_loci.plot_ids.txt (comma-joined
 # TRIDs that TRGT genotyped, for plotting).
 #
 # Repeat counts are copies of the pathogenic motif taken from FORMAT/MC, because the
@@ -44,6 +56,19 @@ import sys
 
 TAB = chr(9)
 NL = chr(10)
+
+# STRchive IDs renamed after v2.4.4 (the version inside adotto_strchive_20250827):
+# current ID -> older IDs of the same locus.
+PREVIOUS_IDS = {
+    "ALS_NIPA1": ["ALS1_NIPA1"],
+    "CHNG3_MIR7-2": ["pre-MIR7-2_CHNG3"],
+    "SCA51_THAP11": ["SCA_THAP11"],
+    "SPD1_HOXD13": ["SD5_HOXD13"],
+    "XLID_SOX3": ["XLMR_SOX3"],
+}
+
+# share of the disease locus a catalog locus must cover for a coordinate match
+MIN_COORD_OVERLAP = 0.5
 
 STATUS_RANK = {"no_call": 0, "normal": 1, "intermediate": 2, "premutation": 3, "full_mutation": 4}
 
@@ -117,8 +142,74 @@ def read_thresholds(path):
     return loci
 
 
-def read_vcf(path, sample_name):
-    """Return list of records: dict(chrom, pos, end, trid, motifs, fmt)."""
+def info_trid(info, default):
+    """TRID from a VCF INFO string without parsing every key."""
+    for item in info.split(";"):
+        if item.startswith("TRID="):
+            return item[5:]
+    return default
+
+
+def read_catalog(path):
+    """TRGT catalog BED (plain or gz): list of (chrom, start, end, trid)."""
+    entries = []
+    with open_text(path) as handle:
+        for line in handle:
+            if not line.strip() or line.startswith("#") or line.startswith("track") or line.startswith("browser"):
+                continue
+            cols = line.rstrip(NL).split(TAB)
+            if len(cols) < 4:
+                continue
+            start = to_int(cols[1])
+            end = to_int(cols[2])
+            if start is None or end is None:
+                continue
+            entries.append((cols[0], start, end, parse_label_id(cols[3])))
+    return entries
+
+
+def match_catalog(loci, entries):
+    """Per thresholds TRID: (catalog TRID, how) with how in id / previous_id / coordinates,
+    or (None, '') when the catalog has no such locus."""
+    by_id = {}
+    for entry in entries:
+        by_id.setdefault(entry[3], entry)
+    wanted_chroms = set(locus.get("chrom", "") for locus in loci)
+    by_chrom = {}
+    for entry in entries:
+        if entry[0] in wanted_chroms:
+            by_chrom.setdefault(entry[0], []).append(entry)
+    matches = {}
+    for locus in loci:
+        trid = locus["trid"]
+        if trid in by_id:
+            matches[trid] = (trid, "id")
+            continue
+        old = [o for o in PREVIOUS_IDS.get(trid, []) if o in by_id]
+        if old:
+            matches[trid] = (old[0], "previous_id")
+            continue
+        start = locus["start_hg38_bed0"]
+        end = locus["end_hg38"]
+        best = None
+        best_overlap = 0
+        if start is not None and end is not None and end > start:
+            for chrom, c_start, c_end, c_trid in by_chrom.get(locus.get("chrom", ""), []):
+                overlap = min(end, c_end) - max(start, c_start)
+                if overlap > best_overlap:
+                    best = c_trid
+                    best_overlap = overlap
+            if best is not None and best_overlap >= MIN_COORD_OVERLAP * (end - start):
+                matches[trid] = (best, "coordinates")
+                continue
+        matches[trid] = (None, "")
+    return matches
+
+
+def read_vcf(path, sample_name, keep=None):
+    """Return list of records: dict(chrom, pos, end, trid, motifs, fmt).
+    keep: set of TRIDs to keep (None = all). A genome-wide VCF has about a million records;
+    only the disease loci are kept in memory."""
     records = []
     sample_idx = None
     with open_text(path) as handle:
@@ -132,6 +223,8 @@ def read_vcf(path, sample_name):
                 sample_idx = samples.index(sample_name) if sample_name in samples else 0
                 continue
             if len(cols) < 10:
+                continue
+            if keep is not None and info_trid(cols[7], cols[2]) not in keep:
                 continue
             info = {}
             for item in cols[7].split(";"):
@@ -182,20 +275,6 @@ def read_dropouts(path):
             if trid:
                 dropouts[trid] = row.get("dropout", "").strip()
     return dropouts
-
-
-def find_record(locus, by_trid, records):
-    rec = by_trid.get(locus["trid"])
-    if rec is not None:
-        return rec, False
-    start = locus["start_hg38_bed0"]
-    end = locus["end_hg38"]
-    if start is None or end is None:
-        return None, False
-    for rec in records:
-        if rec["chrom"] == locus["chrom"] and rec["pos"] <= end and rec["end"] > start:
-            return rec, True
-    return None, False
 
 
 def gt_alleles(gt):
@@ -277,10 +356,49 @@ def is_recessive_for(inheritance, karyotype):
     return modes == set(["XR"]) and karyotype == "XX"
 
 
+def locus_fields(locus, sample_name, karyotype, ref_motif):
+    """Row fields that come from the thresholds TSV; allele fields empty."""
+    row = dict((c, "") for c in OUT_COLUMNS)
+    row.update({
+        "sample": sample_name,
+        "karyotype": karyotype,
+        "trid": locus["trid"],
+        "gene": locus.get("gene", ""),
+        "disease": locus.get("disease", ""),
+        "inheritance": locus.get("inheritance", ""),
+        "chrom": locus.get("chrom", ""),
+        "start": "" if locus["start_hg38_bed0"] is None else str(locus["start_hg38_bed0"]),
+        "end": "" if locus["end_hg38"] is None else str(locus["end_hg38"]),
+        "reference_motif": ref_motif,
+        "pathogenic_motifs": locus.get("pathogenic_motifs", ""),
+        "normal_range": fmt_range(locus["benign_min"] if locus["benign_min"] is not None else locus["normal_min"],
+                                  max([v for v in (locus["benign_max"], locus["normal_max"]) if v is not None], default=None)),
+        "intermediate_range": fmt_range(locus["intermediate_min"], locus["intermediate_max"]),
+        "premutation_range": fmt_range(locus["premutation_min"], locus["premutation_max"]),
+        "pathogenic_range": fmt_range(locus["pathogenic_min"], locus["pathogenic_max"]),
+        "threshold_source": locus.get("threshold_source", ""),
+    })
+    return row
+
+
+def not_in_catalog_row(locus, sample_name, karyotype, ref_motif):
+    row = locus_fields(locus, sample_name, karyotype, ref_motif)
+    row["status"] = "not_in_catalog"
+    row["flags"] = "not_in_catalog"
+    return row
+
+
 def summarise(vcf_path, thresholds_path, prefix, sample_name, min_support,
-              dropouts_path="", karyotype=""):
+              dropouts_path="", karyotype="", catalog_path=""):
     loci = read_thresholds(thresholds_path)
-    records = read_vcf(vcf_path, sample_name)
+    with_catalog = bool(catalog_path) and catalog_path not in ("-", "NO_FILE", "[]")
+    if with_catalog:
+        matches = match_catalog(loci, read_catalog(catalog_path))
+        keep = set(m[0] for m in matches.values() if m[0] is not None)
+        records = read_vcf(vcf_path, sample_name, keep)
+    else:
+        records = read_vcf(vcf_path, sample_name)
+        matches = match_catalog(loci, [(r["chrom"], r["pos"] - 1, r["end"], r["trid"]) for r in records])
     dropouts = read_dropouts(dropouts_path)
     dropout_check = dropouts is not None
     if not dropout_check:
@@ -294,16 +412,23 @@ def summarise(vcf_path, thresholds_path, prefix, sample_name, min_support,
         ref_motif = locus.get("reference_motif", "")
         if patho and ref_motif and not all(motif_match(ref_motif, p) for p in patho):
             flags.add("motif_dependent_review")
-        rec, by_coord = find_record(locus, by_trid, records)
+        catalog_trid, how = matches.get(locus["trid"], (None, ""))
+        if with_catalog and catalog_trid is None:
+            # TRGT was never asked to genotype this locus: not a no_call
+            rows.append(not_in_catalog_row(locus, sample_name, karyotype, ref_motif))
+            continue
+        rec = by_trid.get(catalog_trid) if catalog_trid is not None else None
         genotype = ""
         alleles = []
         # the dropouts TSV uses the catalog TRID, which is the VCF TRID
-        dropout = dropouts.get(rec["trid"] if rec is not None else locus["trid"], "")
+        dropout = dropouts.get(catalog_trid if catalog_trid is not None else locus["trid"], "")
+        if how == "previous_id":
+            flags.add("matched_by_previous_id")
+        elif how == "coordinates":
+            flags.add("matched_by_coordinates")
         if rec is None:
             flags.add("not_genotyped")
         else:
-            if by_coord:
-                flags.add("matched_by_coordinates")
             genotype, alleles = allele_counts(rec, locus)
             if not alleles:
                 flags.add("no_genotype")
@@ -354,18 +479,8 @@ def summarise(vcf_path, thresholds_path, prefix, sample_name, min_support,
             v = alleles[i][j]
             return "" if v is None else str(v)
 
-        row = {
-            "sample": sample_name,
-            "karyotype": karyotype,
-            "trid": locus["trid"],
-            "gene": locus.get("gene", ""),
-            "disease": locus.get("disease", ""),
-            "inheritance": locus.get("inheritance", ""),
-            "chrom": locus.get("chrom", ""),
-            "start": "" if locus["start_hg38_bed0"] is None else str(locus["start_hg38_bed0"]),
-            "end": "" if locus["end_hg38"] is None else str(locus["end_hg38"]),
-            "reference_motif": ref_motif,
-            "pathogenic_motifs": locus.get("pathogenic_motifs", ""),
+        row = locus_fields(locus, sample_name, karyotype, ref_motif)
+        row.update({
             "genotype": genotype,
             "allele1_length_bp": allele_field(0, 0),
             "allele1_repeat_count": allele_field(0, 1),
@@ -375,16 +490,10 @@ def summarise(vcf_path, thresholds_path, prefix, sample_name, min_support,
             "allele2_repeat_count": allele_field(1, 1),
             "allele2_support_reads": allele_field(1, 2),
             "allele2_status": statuses[1] if len(statuses) > 1 else "",
-            "normal_range": fmt_range(locus["benign_min"] if locus["benign_min"] is not None else locus["normal_min"],
-                                      max([v for v in (locus["benign_max"], locus["normal_max"]) if v is not None], default=None)),
-            "intermediate_range": fmt_range(locus["intermediate_min"], locus["intermediate_max"]),
-            "premutation_range": fmt_range(locus["premutation_min"], locus["premutation_max"]),
-            "pathogenic_range": fmt_range(locus["pathogenic_min"], locus["pathogenic_max"]),
             "status": status,
             "flags": ",".join(sorted(flags)),
             "dropout": dropout,
-            "threshold_source": locus.get("threshold_source", ""),
-        }
+        })
         rows.append(row)
 
     with open(prefix + ".disease_loci.tsv", "w") as out:
@@ -405,12 +514,13 @@ def write_versions(process):
 def main(argv):
     if len(argv) < 4:
         sys.stderr.write("usage: trgt_disease_summary.py <vcf> <thresholds.tsv> <prefix> <sample>"
-                         " [min_support] [dropouts.tsv] [karyotype]" + NL)
+                         " [min_support] [dropouts.tsv] [karyotype] [catalog.bed]" + NL)
         return 2
     min_support = int(argv[4]) if len(argv) > 4 and argv[4] else 2
     dropouts_path = argv[5] if len(argv) > 5 else ""
     karyotype = argv[6] if len(argv) > 6 else ""
-    summarise(argv[0], argv[1], argv[2], argv[3], min_support, dropouts_path, karyotype)
+    catalog_path = argv[7] if len(argv) > 7 else ""
+    summarise(argv[0], argv[1], argv[2], argv[3], min_support, dropouts_path, karyotype, catalog_path)
     return 0
 
 
@@ -418,4 +528,4 @@ if __name__ == "__main__":
     if len(sys.argv) > 1:
         sys.exit(main(sys.argv[1:]))
     write_versions("${task.process}")
-    sys.exit(main(["${vcf}", "${thresholds}", "${prefix}", "${meta.id}", "${min_support}", "${dropouts}", "${karyotype}"]))
+    sys.exit(main(["${vcf}", "${thresholds}", "${prefix}", "${meta.id}", "${min_support}", "${dropouts}", "${karyotype}", "${catalog}"]))

@@ -107,6 +107,38 @@ release:
 | pb-StarPhase | 2.3.0  | 2.2.0      | newer database (20261030)                                            |
 | MitorSaw    | 0.2.14  | 0.2.13     |                                                                      |
 
+### TRGT repeat catalog
+
+PacBio HiFi-human-WGS-WDL v4.1.0 genotypes the genome-wide catalog
+`adotto_strchive_20250827.hg38.bed.gz`: 937,195 loci, Adotto (Zenodo 8329210, CC-BY-4.0) plus
+STRchive v2.4.4 (CC-BY-4.0), 18,572,456 bytes, sha256
+`e10bb3ba113749d08467ebfd6f2eb69a93c4b8187652c30121416deaeb37d56e`. It is distributed only
+inside the PacBio reference bundle (`hifi-wdl-resources-v4.0.0-GRCh38.tar`, 3.16 GB,
+doi:10.5281/zenodo.21517827), as
+`hifi-wdl-resources-v4.0.0-GRCh38/GRCh38/trgt/adotto_strchive_20250827.hg38.bed.gz`:
+
+```
+https://zenodo.org/records/21517827/files/hifi-wdl-resources-v4.0.0-GRCh38.tar?download=1
+```
+
+`assets/repeats/fetch_trgt_catalog.sh <dir>` downloads only that member (HTTP range request,
+falling back to streaming the tar), checks the sha256, strips the `;INCLUDE_FAIL_READS` tag
+(as the WDL does before the main TRGT run; it marks CANVAS_RFC1, FRDA_FXN and SCA27B_FGF14
+for a fail-reads rescue that pacvar does not run yet), checks the locus count and TRID
+uniqueness, and writes `<dir>/adotto_strchive_20250827.nofail.hg38.bed.gz`. Pass that file as
+`--trgt_catalog`. The `k8s` profile sets
+`--trgt_catalog /opt/FASTA/pacbio/trgt/adotto_strchive_20250827.nofail.hg38.bed.gz` (the
+reference volume, `lidya-data-pvc`, subPath `datasets/FASTA`); this is a placeholder until the
+file is staged there.
+
+Without `--trgt_catalog`, or when the file does not exist (the run warns), TRGT uses the 82
+STRchive v2.29.1 disease loci shipped in `assets/repeats/`. The disease-locus table works with
+both: loci are matched by TRID, older STRchive ID or coordinates, and the STRchive v2.29.1
+loci the genome-wide catalog lacks are reported as `not_in_catalog`. TRGT plots are drawn for
+the disease loci only. Resources: with the genome-wide catalog TRGT gets the WDL size (16
+CPUs, 32 GB on the `k8s` profile, doubled on the retry); with the shipped catalog 4 CPUs and
+16 GB.
+
 ### Pharmacogenomics database (pb-StarPhase)
 
 pb-StarPhase needs its database, which the bioconda image does not contain. Download the file

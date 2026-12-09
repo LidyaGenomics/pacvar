@@ -84,7 +84,8 @@ workflow REPEAT_CHARACTERIZATION {
                 .map { meta, vcf, tbi, dropouts -> [meta, vcf, tbi, dropouts ?: []] }
                 .join(bam_bai_karyotype.map { meta, _bam, _bai, karyotype, _ploidy_bed -> [meta, karyotype] }),
             disease_thresholds,
-            min_support)
+            min_support,
+            catalog)
         disease_tsv_ch = TRGT_DISEASE_SUMMARY.out.tsv
         dropouts_ch = TRGT_DROPOUTS.out.dropouts
 

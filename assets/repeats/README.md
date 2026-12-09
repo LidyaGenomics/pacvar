@@ -24,16 +24,19 @@ MODY8_CEL). The summary never computes a status for them: status is `no_call` wi
 The ranges are curated literature estimates. STRchive states: "All information should be
 verified." Clinical cut-offs shown to users need clinician sign-off.
 
-## Genome-wide catalog (optional)
+## Genome-wide catalog (PacBio WDL default)
 
 PacBio HiFi-human-WGS-WDL v4.1.0 genotypes the genome-wide catalog
-`adotto_strchive_20250827.hg38.bed.gz` (937,195 loci; STRchive v2.4.4 plus Adotto). It is
-only distributed inside the 3.16 GB reference bundle (Zenodo 10.5281/zenodo.21517827), so it is
-not shipped here. To use it, stage it next to the reference and pass `--trgt_catalog`.
-Strip the `;INCLUDE_FAIL_READS` tag first, as the WDL does:
-`zcat adotto_strchive_20250827.hg38.bed.gz | sed 's/;INCLUDE_FAIL_READS//' | bgzip > adotto_strchive_20250827.nofail.hg38.bed.gz`.
-The disease summary matches loci by TRID and falls back to coordinates, so STRchive IDs that
-were renamed after v2.4.4 are still found.
+`adotto_strchive_20250827.hg38.bed.gz` (937,195 loci; STRchive v2.4.4 plus Adotto, sha256
+`e10bb3ba113749d08467ebfd6f2eb69a93c4b8187652c30121416deaeb37d56e`). It is only distributed
+inside the 3.16 GB reference bundle (Zenodo 10.5281/zenodo.21517827), so it is not shipped
+here. `fetch_trgt_catalog.sh <dir>` downloads just that member, checks it, strips the
+`;INCLUDE_FAIL_READS` tag as the WDL does, and writes
+`<dir>/adotto_strchive_20250827.nofail.hg38.bed.gz` for `--trgt_catalog` (docs/usage.md; the
+`k8s` profile already points at a path on the reference volume). The shipped STRchive
+catalog above stays the fallback. The disease summary matches loci by TRID, by the older
+STRchive v2.4.4 ID for renamed loci, then by coordinates; STRchive v2.29.1 loci the catalog
+lacks get status `not_in_catalog`.
 
 ## Licences and attribution
 

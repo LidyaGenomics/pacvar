@@ -237,8 +237,24 @@ workflow PACVAR {
             [meta, override_bed ?: (karyotype == 'XY' ? expected_cn_xy_bed : expected_cn_xx_bed)]
         }
 
-    // TRGT catalog and disease-locus thresholds (shipped STRchive v2.29.1 files by default)
-    def trgt_catalog_file = file(params.trgt_catalog ?: "${projectDir}/assets/repeats/STRchive-disease-loci.v2.29.1.hg38.TRGT.bed", checkIfExists: true)
+    // TRGT catalog and disease-locus thresholds.
+    // Catalog: --trgt_catalog, the PacBio WDL v4.1.0 default being the genome-wide
+    // adotto_strchive_20250827.hg38.bed.gz (937,195 loci; docs/usage.md, fetched with
+    // assets/repeats/fetch_trgt_catalog.sh). Without it, or when the file is not there (the
+    // k8s profile names a PVC path that may not be staged yet), the shipped 82-locus STRchive
+    // v2.29.1 disease catalog is used, with a warning. meta.genome_wide sizes TRGT_GENOTYPE.
+    def shipped_trgt_catalog = file("${projectDir}/assets/repeats/STRchive-disease-loci.v2.29.1.hg38.TRGT.bed", checkIfExists: true)
+    def trgt_catalog_file = shipped_trgt_catalog
+    if (params.trgt_catalog) {
+        def given_catalog = file(params.trgt_catalog)
+        if (given_catalog.exists()) {
+            trgt_catalog_file = given_catalog
+        }
+        else if (!params.skip_trgt || params.workflow == 'repeat') {
+            log.warn("TRGT catalog ${params.trgt_catalog} not found: using the shipped 82-locus STRchive disease catalog instead (assets/repeats/fetch_trgt_catalog.sh stages the genome-wide one, see docs/usage.md).")
+        }
+    }
+    def trgt_catalog_ch = channel.value([[id: trgt_catalog_file.name, genome_wide: trgt_catalog_file != shipped_trgt_catalog], trgt_catalog_file])
     def trgt_thresholds_file = file(params.trgt_disease_thresholds ?: "${projectDir}/assets/repeats/disease_loci_thresholds.hg38.tsv", checkIfExists: true)
 
     //if whole genome sequencing call CNV and SV call the WGS workflow + phase
@@ -496,7 +512,7 @@ workflow PACVAR {
                 trgt_bam_bai_ch.join(ch_karyotype_ploidy),
                 fasta,
                 fasta_fai,
-                channel.value([[id: trgt_catalog_file.baseName], trgt_catalog_file]),
+                trgt_catalog_ch,
                 trgt_thresholds_file,
                 params.trgt_min_support_reads)
             ch_optional_status = ch_optional_status.mix(REPEAT_CHARACTERIZATION.out.optional_status)
@@ -564,7 +580,7 @@ workflow PACVAR {
     if (params.workflow == 'repeat') {
         // characterize repeats: panel catalog from --intervals (else the TRGT catalog),
         // karyotype from the samplesheet only (see above), no disease-locus table
-        repeat_catalog_ch = params.intervals ? intervals : channel.value([[id: trgt_catalog_file.baseName], trgt_catalog_file])
+        repeat_catalog_ch = params.intervals ? intervals : trgt_catalog_ch
 
         REPEAT_CHARACTERIZATION(
             bam_bai_ch.join(ch_karyotype_ploidy),

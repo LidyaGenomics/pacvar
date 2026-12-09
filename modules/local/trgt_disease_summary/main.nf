@@ -1,7 +1,10 @@
 // Lidya: per-sample table of known repeat-disease loci from a TRGT VCF.
 // One row per locus in the thresholds TSV (assets/repeats/disease_loci_thresholds.hg38.tsv):
 // allele lengths, pathogenic-motif repeat counts, support reads, the STRchive ranges and a
-// status (normal, intermediate, premutation, full_mutation, no_call). Genesus shows this table.
+// status (normal, intermediate, premutation, full_mutation, no_call, not_in_catalog). Genesus
+// shows this table. Disease loci are matched to the TRGT catalog by TRID (also older STRchive
+// IDs) or coordinates, so the shipped STRchive catalog and PacBio's genome-wide
+// adotto_strchive catalog both work; a locus the catalog lacks is not_in_catalog.
 // A disease locus listed by TRGT_DROPOUTS (find_trgt_dropouts.py) or with an allele below
 // min_support reads is never reported as normal.
 // The logic lives in templates/trgt_disease_summary.py (unit test in tests/).
@@ -15,6 +18,7 @@ process TRGT_DISEASE_SUMMARY {
     tuple val(meta), path(vcf), path(tbi), path(dropouts), val(karyotype)
     path(thresholds)
     val(min_support)
+    tuple val(meta2), path(catalog)
 
     output:
     tuple val(meta), path("*.disease_loci.tsv")         , emit: tsv

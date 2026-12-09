@@ -24,14 +24,14 @@ check() { # trid column expected [table]
 
 # 1. Template must stay free of characters the Nextflow template engine would interpret.
 if grep -n '\\' "$SCRIPT"; then echo "FAIL: backslash in template"; fail=1; fi
-if grep -n '\$' "$SCRIPT" | grep -v '"\${vcf}", "\${thresholds}", "\${prefix}", "\${meta.id}", "\${min_support}", "\${dropouts}", "\${karyotype}"' | grep -v 'write_versions("\${task.process}")'; then
+if grep -n '\$' "$SCRIPT" | grep -v '"\${vcf}", "\${thresholds}", "\${prefix}", "\${meta.id}", "\${min_support}", "\${dropouts}", "\${karyotype}", "\${catalog}"' | grep -v 'write_versions("\${task.process}")'; then
     echo "FAIL: dollar sign outside the placeholder line"; fail=1
 fi
 
 # 2. Run as Nextflow would (placeholders filled in, no argv).
 sed -e "s#\${vcf}#$HERE/tiny.trgt.vcf#" -e "s#\${thresholds}#$TSV#" -e "s#\${prefix}#$OUT/S1#" \
     -e "s#\${meta.id}#S1#" -e "s#\${min_support}#2#" \
-    -e "s#\${dropouts}#$HERE/tiny.trgt.dropouts.txt#" -e "s#\${karyotype}#XX#" -e "s#\${task.process}#TRGT_DISEASE_SUMMARY#" "$SCRIPT" > "$OUT/rendered.py"
+    -e "s#\${dropouts}#$HERE/tiny.trgt.dropouts.txt#" -e "s#\${karyotype}#XX#" -e "s#\${catalog}##" -e "s#\${task.process}#TRGT_DISEASE_SUMMARY#" "$SCRIPT" > "$OUT/rendered.py"
 (cd "$OUT" && python3 "$OUT/rendered.py")
 grep -q '^"TRGT_DISEASE_SUMMARY":' "$OUT/versions.yml" && echo "ok   versions.yml" || { echo "FAIL versions.yml"; fail=1; }
 
@@ -130,5 +130,38 @@ check SCA1_ATXN1 status no_call "$OUT/nodrop.disease_loci.tsv"
 check SCA1_ATXN1 flags dropout_check_unavailable,matched_by_coordinates,possible_dropout "$OUT/nodrop.disease_loci.tsv"
 check SBMA_AR status full_mutation "$OUT/nodropxy.disease_loci.tsv"
 check SBMA_AR flags dropout_check_unavailable "$OUT/nodropxy.disease_loci.tsv"
+
+# 6. with the catalog the VCF was made with: genome-wide style (Adotto IDs around STRchive
+#    v2.4.4 IDs). Loci the catalog lacks are not_in_catalog; a catalog locus missing from
+#    the VCF is not_genotyped; an older STRchive ID matches; coordinates need half the locus.
+#    The VCF and dropouts use the catalog TRIDs, as TRGT and find_trgt_dropouts.py do.
+CAT="$OUT/catalog.bed.gz"
+gzip -c "$HERE/tiny.catalog.bed" > "$CAT"
+sed 's/CHNG3_MIR7-2/pre-MIR7-2_CHNG3/' "$HERE/tiny.trgt.vcf" > "$OUT/cat.trgt.vcf"
+sed 's/CHNG3_MIR7-2/pre-MIR7-2_CHNG3/' "$HERE/tiny.trgt.dropouts.txt" > "$OUT/cat.dropouts.txt"
+python3 "$SCRIPT" "$OUT/cat.trgt.vcf" "$TSV" "$OUT/cat" S1 2 "$OUT/cat.dropouts.txt" XX "$CAT"
+T="$OUT/cat.disease_loci.tsv"
+rows=$(($(wc -l < "$T") - 1))
+[ "$rows" -eq "$loci" ] && echo "ok   catalog: one row per locus ($rows)" || { echo "FAIL catalog rows $rows"; fail=1; }
+check HD_HTT status full_mutation "$T"
+check HD_HTT flags "" "$T"
+check SCA1_ATXN1 status normal "$T"
+check SCA1_ATXN1 flags matched_by_coordinates "$T"
+check CHNG3_MIR7-2 status full_mutation "$T"
+check CHNG3_MIR7-2 flags haplotype_dropout,matched_by_previous_id "$T"
+check SCA3_ATXN3 status no_call "$T"
+check SCA3_ATXN3 flags not_genotyped,possible_dropout "$T"
+check FXS_FMR1 status not_in_catalog "$T"
+check FXS_FMR1 flags not_in_catalog "$T"
+check FXS_FMR1 genotype "" "$T"
+check FXS_FMR1 pathogenic_range 201-2000 "$T"
+# an Adotto locus covering under half of the disease locus is not a match
+check SCA2_ATXN2 status not_in_catalog "$T"
+cat_ids=$(cat "$OUT/cat.disease_loci.plot_ids.txt")
+case ",$cat_ids," in
+    *,FXS_FMR1,*|*,SCA2_ATXN2,*) echo "FAIL catalog plot ids: $cat_ids"; fail=1 ;;
+    *,pre-MIR7-2_CHNG3,*) echo "ok   catalog plot ids use catalog TRIDs" ;;
+    *) echo "FAIL catalog plot ids: $cat_ids"; fail=1 ;;
+esac
 
 [ "$fail" -eq 0 ] && echo "PASS" || { echo "FAILED"; exit 1; }

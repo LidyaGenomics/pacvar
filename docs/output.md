@@ -263,9 +263,13 @@ warning is logged. Nothing is written under `sex/` in that workflow.
 In the WGS workflow (Lidya addition, following PacBio HiFi-human-WGS-WDL v4.1.0) TRGT 5.1.0
 runs on the HiPhase haplotagged BAM (the aligned BAM when phasing is off) with the sample's
 karyotype, `--max-depth 150 --min-read-quality=-1.0`, and the catalog from `--trgt_catalog`.
-The default catalog is the 82 STRchive v2.29.1 disease loci shipped in `assets/repeats/`; the
-PacBio genome-wide catalog can be passed instead (see `assets/repeats/README.md`). A summary
-step then writes one row per known disease locus, and the loci TRGT genotyped are plotted.
+The PacBio WDL catalog is the genome-wide `adotto_strchive_20250827` (937,195 loci; see
+docs/usage.md for the download); the `k8s` profile points `--trgt_catalog` at it on the
+reference volume. Without `--trgt_catalog`, or when that file does not exist (with a
+warning), the 82 STRchive v2.29.1 disease loci shipped in `assets/repeats/` are used. With
+either catalog a summary step then writes one row per known disease locus (the 82 STRchive
+v2.29.1 loci, matched to the catalog by TRID, by an older STRchive ID, or by coordinates), and
+only the disease loci TRGT genotyped are plotted; the other catalog loci are in the VCF only.
 In the `repeat` workflow the catalog is `--intervals` and the plots follow `repeat_id`; no
 disease-locus table is written there.
 
@@ -296,14 +300,21 @@ becomes `no_call`. The pipeline warns at startup in that case.
     allele `length_bp`, `repeat_count` (copies of the pathogenic motif, from TRGT `MC`),
     `support_reads` and `status`, the `normal_range`, `intermediate_range`,
     `premutation_range` and `pathogenic_range` (repeat units), the locus `status`
-    (`normal`, `intermediate`, `premutation`, `full_mutation` or `no_call`), `flags`,
+    (`normal`, `intermediate`, `premutation`, `full_mutation`, `no_call` or
+    `not_in_catalog`), `flags`,
     `dropout` (the dropout type from the dropouts file, empty when none) and
     `threshold_source`. Flags: `range_not_defined` (no size-based threshold, status never
     computed), `motif_dependent_review`, `between_normal_and_pathogenic_ranges`,
     `count_from_length`, `low_support` (a called allele has fewer than
     `--trgt_min_support_reads` reads; checked per allele), `partial_genotype`,
     `possible_dropout`, `haplotype_dropout`, `phasing_dropout`, `dropout_check_unavailable`,
-    `monoallelic_recessive`, `no_genotype`, `not_genotyped`, `matched_by_coordinates`. A
+    `monoallelic_recessive`, `no_genotype`, `not_genotyped`, `matched_by_coordinates` (no
+    catalog TRID matched; the catalog locus covering at least half of the disease locus was
+    used), `matched_by_previous_id` (the catalog uses the older STRchive ID, for example
+    `pre-MIR7-2_CHNG3` in the genome-wide catalog's STRchive v2.4.4 for `CHNG3_MIR7-2`),
+    `not_in_catalog`. `not_in_catalog` means the catalog has no such locus (for example the
+    nine loci STRchive added after v2.4.4 when the genome-wide catalog is used), so TRGT never
+    looked at it: allele fields are empty and it is neither normal nor `no_call`. A
     `no_call` at a disease locus means not assessable (for example a possible large expansion
     that no read spans), never normal. The status is `no_call` when an allele is under the
     read threshold, the genotype is partial, or the dropouts file reports `FullDropout`
