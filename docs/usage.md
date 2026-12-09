@@ -178,7 +178,7 @@ not pass.
 ### Optional analyses
 
 Paraphase, MitorSaw, pb-StarPhase, Kivvi (`kiv2`, `d4z4`), MethBat (pileup, profile), the TRGT
-dropout check and the TRGT plots are optional: a failed task is retried once with more resources, then ignored, so the
+dropout check and the TRGT plots are optional: a task killed for memory is retried once with more resources; any other failure is ignored at once, so the
 run still finishes with the SNV, SV and TRGT results. Each sample gets
 `<outdir>/pipeline_info/<sample>.optional_failures.tsv` with `ok`, `failed` or `not_run` per
 step (and one row per Paraphase region that failed); see docs/output.md. A Kivvi result from

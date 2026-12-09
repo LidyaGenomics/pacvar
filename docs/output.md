@@ -341,7 +341,7 @@ becomes `no_call`. The pipeline warns at startup in that case.
     with `inheritance` and `genotype`.
   - `plots/<sample>/`: TRGT plots per genotyped disease locus (`<sample>_<TRID>_motifs.png`,
     `<sample>_<TRID>_meth.png`). Plots are optional: a locus that fails to plot is skipped
-    with a warning; a failed plot task is retried once, then ignored (`trgt_plot failed` in
+    with a warning; a failed plot task is ignored at once (only an out-of-memory kill is retried, once, with more resources) (`trgt_plot failed` in
     `pipeline_info/<sample>.optional_failures.tsv`).
 
 Ranges come from STRchive v2.29.1 (CC-BY-4.0; credit STRchive where results are shown). They are
@@ -363,7 +363,7 @@ aligned BAM (not the haplotagged one), once per target, with 2 CPUs and 8 GB (do
 retry), and the VCF is bgzipped and tabix-indexed. It needs whole-genome data at 25-30x or
 more (30x or more for D4Z4); targeted data is not supported. Kivvi is under the PacBio
 Software License. It is optional: a failed run (the WDL notes "presumably due to low
-coverage") is retried once, then ignored (`kivvi_kiv2 failed` or `kivvi_d4z4 failed` in
+coverage") is ignored at once (only an out-of-memory kill is retried, once, with more resources) (`kivvi_kiv2 failed` or `kivvi_d4z4 failed` in
 `pipeline_info/<sample>.optional_failures.tsv`). Whether Kivvi fails or still writes a copy
 number at low coverage is not verified yet, so the pipeline checks the sample's mean depth
 (mosdepth `total` mean): when it is under 25x (`kivvi_kiv2`) or 30x (`kivvi_d4z4`) the `ok`
@@ -404,7 +404,7 @@ CLCNKB and TPSAB1. WGS needs at least 20x, ideally 30x. Paraphase exits 0 when a
 fails; such regions are missing from the JSON and logged as `Gene processing failed for`. As
 in the WDL those lines are collected: `<sample>.paraphase.failed_regions.txt` here, and one
 `paraphase_region failed` row each in `pipeline_info/<sample>.optional_failures.tsv`.
-Paraphase is optional: a failed task is retried once, then ignored (`paraphase failed`).
+Paraphase is optional: a failed task is ignored at once (only an out-of-memory kill is retried, once, with more resources) (`paraphase failed`).
 
 <details markdown="1">
 <summary>Output files</summary>
@@ -434,7 +434,7 @@ HLA and CYP2D6 typing), with the database from `--starphase_db`. The SV VCF (SV-
 such as CYP2C19 or CYP2D6 gene deletions) is passed only with `--sv_caller sawfish`, the WDL's
 SV caller; with `--sv_caller pbsv` (or `--skip_sv`) StarPhase runs without `--sv-vcf`, so
 gene deletions visible only as SVs are not used in the diplotype. pb-StarPhase is optional: a
-failed task is retried once, then ignored (`starphase failed` in
+failed task is ignored at once (only an out-of-memory kill is retried, once, with more resources) (`starphase failed` in
 `pipeline_info/<sample>.optional_failures.tsv`). The database `pbstarphase_20261030.json.gz` covers 35
 genes: 23 CPIC variant-based genes, 11 HLA genes and CYP2D6 (CPIC API 2026-10-30, PharmVar
 6.2.29, IMGT/HLA 3.66.0). PharmCAT is not run (the WDL dropped it in v4.0.0); the TSV below is
@@ -462,7 +462,7 @@ HiFi-human-WGS-WDL v4.1.0: it runs on the aligned BAM (not the haplotagged one) 
 default settings (heteroplasmy floor `--minimum-maf 0.10`, at least 3 reads per haplotype); the
 reference must contain `chrM`. MitorSaw is marked pre-release / research use only by PacBio.
 Resources as the WDL: 4 CPUs and 32 GB (NUMT remapping), doubled on the retry. MitorSaw is
-optional: a failed task is retried once, then ignored (`mitorsaw failed` in
+optional: a failed task is ignored at once (only an out-of-memory kill is retried, once, with more resources) (`mitorsaw failed` in
 `pipeline_info/<sample>.optional_failures.tsv`).
 
 <details markdown="1">
@@ -564,7 +564,7 @@ plain aligned BAM and writes `Total` rows only; the `methbat_pileup` status row 
 together); with the blank CpG-island profile there is no background cohort, so only
 `summary_label` is meaningful.
 
-MethBat is optional: a failed task is retried once with more resources, then ignored
+MethBat is optional: a task killed for memory is retried once with more resources; any other failure is ignored at once
 (`methbat_pileup failed` or `methbat_profile failed` in
 `pipeline_info/<sample>.optional_failures.tsv`); when the pileup failed the profile does not
 run (`methbat_profile not_run`, detail `methbat_pileup failed`). Resources as the WDL: pileup 8
