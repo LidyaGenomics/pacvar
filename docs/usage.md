@@ -105,6 +105,7 @@ release:
 | TRGT        | 5.1.0   | 5.1.0      |                                                                      |
 | Paraphase   | 4.1.0   | 4.1.0      |                                                                      |
 | pb-StarPhase | 2.3.0  | 2.2.0      | newer database (20261030)                                            |
+| PharmCAT    | 3.4.0   | removed    | WDL v3.3.1 method (2.15.4 there); owner decision 2026-12-09         |
 | MitorSaw    | 0.2.14  | 0.2.13     |                                                                      |
 | Kivvi       | 1.1.0   | 1.1.0      | `kiv2` and `d4z4`; VCF bgzipped and indexed                          |
 | MethBat     | 1.2.0   | 1.1.0      | pileup and CpG-island profile; pb-CpG-tools 3.0.0 also kept          |
@@ -163,6 +164,12 @@ It gets the phased SV VCF only with `--sv_caller sawfish`, as the PacBio WDL (wh
 is sawfish). With `--sv_caller pbsv` it runs without `--sv-vcf`: diplotypes then miss gene
 deletions that only show up as SVs (for example CYP2C19 or CYP2D6 deletions).
 
+PharmCAT 3.4.0 runs after pb-StarPhase for every sample whose StarPhase finished
+(`--skip_pharmcat true` to turn it off). It needs no extra reference file: the `pgkb/pharmcat`
+image bundles the GRCh38 FASTA and the PharmCAT positions VCF (the image is about 2 GB). PGx
+positions with a mean depth under `--pharmcat_min_coverage` (default 10) in the haplotagged BAM
+are not used. The reference and BAM must use `chr##` contig names.
+
 ### Methylation (MethBat and pb-CpG-tools)
 
 PacBio HiFi-human-WGS-WDL v4.1.0 scores methylation with MethBat (`methbat pileup` then
@@ -177,7 +184,7 @@ not pass.
 
 ### Optional analyses
 
-Paraphase, MitorSaw, pb-StarPhase, Kivvi (`kiv2`, `d4z4`), MethBat (pileup, profile), the TRGT
+Paraphase, MitorSaw, pb-StarPhase, PharmCAT, Kivvi (`kiv2`, `d4z4`), MethBat (pileup, profile), the TRGT
 dropout check and the TRGT plots are optional: a task killed for memory is retried once with more resources; any other failure is ignored at once, so the
 run still finishes with the SNV, SV and TRGT results. Each sample gets
 `<outdir>/pipeline_info/<sample>.optional_failures.tsv` with `ok`, `failed` or `not_run` per

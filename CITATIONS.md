@@ -70,6 +70,10 @@
 
   > Pacific Biosciences. pb-StarPhase: phase-aware pharmacogenomic diplotyper for PacBio sequencing data.
 
+- [PharmCAT](https://github.com/PharmGKB/PharmCAT) 3.4.0 (MPL-2.0; image `pgkb/pharmcat:3.4.0`). Prescribing guidance from CPIC (content CC0 1.0, attribution requested: https://github.com/cpicpgx/cpic-data/blob/main/LICENSE.md), DPWG and FDA labels as packaged in PharmCAT
+
+  > Sangkuhl K, Whirl-Carrillo M, et al. Pharmacogenomics Clinical Annotation Tool (PharmCAT). Clin Pharmacol Ther. 2020;107(1):203-210. PMC6977333.
+
 - [MitorSaw](https://github.com/PacificBiosciences/mitorsaw) 0.2.14 (PacBio Software License, research use only)
 
   > Pacific Biosciences. MitorSaw: mitochondrial variant caller for PacBio HiFi reads.

@@ -51,6 +51,9 @@ IMAGES=(
     "community.wave.seqera.io/library/minimap2_paraphase_samtools:a8b6d83e5ede5c2a"
     # pharmacogenomics (pb-StarPhase 2.3.0; binary only, the database is a reference file)
     "quay.io/biocontainers/pbstarphase:2.3.0--h9ee0642_0"
+    # PharmCAT 3.4.0 on the StarPhase calls (official image; bundles the GRCh38 FASTA and the
+    # PharmCAT positions VCF, ~2 GB; Docker Hub linux/amd64 digest sha256:5f742b22...b8a71)
+    "docker.io/pgkb/pharmcat:3.4.0"
     # mitochondria (MitorSaw 0.2.14)
     "quay.io/biocontainers/mitorsaw:0.2.14--h9ee0642_0"
     # LPA KIV2 and FSHD D4Z4 repeat copy number (Kivvi 1.1.0, nf-core module image)

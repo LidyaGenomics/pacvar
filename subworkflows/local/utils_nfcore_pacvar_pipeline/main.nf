@@ -188,7 +188,7 @@ workflow PIPELINE_COMPLETION {
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
 //
-// Lidya: status rows for optional analyses (Paraphase, MitorSaw, pb-StarPhase, TRGT dropouts,
+// Lidya: status rows for optional analyses (Paraphase, MitorSaw, pb-StarPhase, PharmCAT, TRGT dropouts,
 // TRGT plots, Kivvi later). Those steps retry once and are then ignored (conf/modules.config),
 // so an ignored failure leaves no output: a sample that was expected but wrote nothing failed.
 // expected: [meta] per sample the step ran for; output: [meta, ...] per sample that finished.

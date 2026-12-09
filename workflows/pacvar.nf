@@ -48,6 +48,7 @@ include { MOSDEPTH                                                } from '../mod
 include { BCFTOOLS_STATS                                          } from '../modules/nf-core/bcftools/stats/main'
 include { PARAPHASE                                               } from '../modules/nf-core/paraphase/main'
 include { PBSTARPHASE_DIPLOTYPE                                   } from '../modules/local/pbstarphase/diplotype/main'
+include { PHARMCAT                                                } from '../modules/local/pharmcat/main'
 include { MITORSAW_HAPLOTYPE                                      } from '../modules/nf-core/mitorsaw/haplotype/main'
 include { KIVVI as KIVVI_KIV2                                     } from '../modules/nf-core/kivvi/main'
 include { KIVVI as KIVVI_D4Z4                                     } from '../modules/nf-core/kivvi/main'
@@ -648,9 +649,41 @@ workflow PACVAR {
             )
             ch_optional_status = ch_optional_status.mix(
                 optionalStepStatus(starphase_input_ch.map { row -> row[0] }, PBSTARPHASE_DIPLOTYPE.out.json, 'starphase'))
+
+            //
+            // Lidya: PharmCAT 3.4.0 (owner decision 2026-12-09) on the StarPhase PharmCAT TSV as
+            // outside calls plus the phased SNV VCF (preprocessed, PGx sites below
+            // --pharmcat_min_coverage in the haplotagged BAM removed; WDL v3.3.1 method):
+            // phenotypes and CPIC / DPWG / FDA guidance, under <outdir>/pgx/. Runs only for
+            // samples whose StarPhase finished. Optional: ignored on failure.
+            //
+            if (params.skip_pharmcat) {
+                ch_optional_status = ch_optional_status.mix(optionalStepNotRun(ch_samples, 'pharmcat', '--skip_pharmcat'))
+            }
+            else {
+                pharmcat_input_ch = HIPHASE.out.vcfs
+                    .join(HIPHASE.out.vcfs_indexes)
+                    .join(PBSTARPHASE_DIPLOTYPE.out.pharmcat_tsv)
+                    .join(phased_bam_bai_ch)
+
+                PHARMCAT(
+                    pharmcat_input_ch,
+                    params.pharmcat_min_coverage
+                )
+                ch_optional_status = ch_optional_status
+                    .mix(optionalStepStatus(pharmcat_input_ch.map { row -> row[0] }, PHARMCAT.out.report_json, 'pharmcat'))
+                    .mix(optionalStepNotRun(
+                        starphase_input_ch.map { row -> [row[0], 'expected'] }
+                            .join(PBSTARPHASE_DIPLOTYPE.out.pharmcat_tsv.map { row -> [row[0], 'done'] }, remainder: true)
+                            .filter { _meta, expected, done -> expected != null && done == null }
+                            .map { row -> row[0] },
+                        'pharmcat', 'pb-StarPhase did not finish'))
+            }
         }
         if (starphase_not_run) {
-            ch_optional_status = ch_optional_status.mix(optionalStepNotRun(ch_samples, 'starphase', starphase_not_run))
+            ch_optional_status = ch_optional_status
+                .mix(optionalStepNotRun(ch_samples, 'starphase', starphase_not_run))
+                .mix(optionalStepNotRun(ch_samples, 'pharmcat', params.skip_pharmcat ? '--skip_pharmcat' : "pb-StarPhase not run (${starphase_not_run})".toString()))
         }
 
         if (!params.skip_fiberseq) {

@@ -448,6 +448,21 @@
                     "help_text": "Use the database released with the pb-StarPhase version in the container: pbstarphase 2.3.0 pairs with pbstarphase_20261030.json.gz from https://github.com/PacificBiosciences/pb-StarPhase/raw/refs/tags/v2.3.0/data/v2.3.0/pbstarphase_20261030.json.gz (sha256 e36bc04b443ac594fa66b2b2b717fe889f140df1d563e0b52df59e46c0b1e875).",
                     "fa_icon": "far fa-file-code"
                 },
+                "skip_pharmcat": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Skip PharmCAT (phenotypes and CPIC / DPWG prescribing guidance from the pb-StarPhase diplotypes).",
+                    "help_text": "PharmCAT 3.4.0 runs only for samples whose pb-StarPhase finished, on the StarPhase PharmCAT TSV (outside calls) plus the phased SNV VCF. When enabled, no pgx/<sample>.pharmcat.* files are written.",
+                    "fa_icon": "fas fa-forward"
+                },
+                "pharmcat_min_coverage": {
+                    "type": "integer",
+                    "default": 10,
+                    "minimum": 0,
+                    "description": "Minimum mean depth at a PharmCAT position (haplotagged BAM) for it to be passed to PharmCAT.",
+                    "help_text": "The preprocessor writes PGx positions absent from the VCF as 0/0 (--missing-to-ref); positions under this depth are removed so a reference call is only assumed where there were reads (PacBio WDL v3.3.1 default 10).",
+                    "fa_icon": "fas fa-filter"
+                },
                 "skip_mitorsaw": {
                     "type": "boolean",
                     "default": false,
