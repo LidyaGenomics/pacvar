@@ -396,7 +396,7 @@
                 "trgt_catalog": {
                     "type": "string",
                     "format": "file-path",
-                    "description": "TRGT repeat catalog. Genome-wide: adotto_strchive_v2.29.1 (PacBio WDL v4.1.0 recipe with STRchive v2.29.1, 937,133 loci). Unset or missing file: STRchive v2.29.1 disease loci (assets/repeats).",
+                    "description": "TRGT repeat catalog. Genome-wide: adotto_strchive_v2.29.1 (PacBio WDL v4.1.0 recipe with STRchive v2.29.1, 937,204 loci). Unset or missing file: STRchive v2.29.1 disease loci (assets/repeats).",
                     "help_text": "Pass a genome-wide catalog to genotype all ~937k loci as the PacBio WDL does: adotto_strchive_v2.29.1.nofail.hg38.bed.gz (assets/repeats/build_trgt_catalog.sh builds it: Adotto plus STRchive v2.29.1, every disease locus under its own TRID) or PacBio's adotto_strchive_20250827.nofail.hg38.bed.gz (assets/repeats/fetch_trgt_catalog.sh; STRchive v2.4.4, 9 disease loci missing). The k8s profile sets a PVC path. When the file does not exist the run warns and uses the shipped 82-locus STRchive catalog. The disease-locus table works with all three. See docs/usage.md.",
                     "pattern": "^\\S+\\.bed(\\.gz)?$",
                     "fa_icon": "far fa-file-code"

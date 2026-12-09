@@ -28,7 +28,7 @@ verified." Clinical cut-offs shown to users need clinician sign-off.
 
 | File | What |
 |---|---|
-| `build_trgt_catalog.sh` | Builds `adotto_strchive_v2.29.1.nofail.hg38.bed.gz` (937,133 loci) for `--trgt_catalog`: PacBio's `adotto_strchive_20250827` recipe with STRchive v2.29.1 instead of v2.4.4, so all 82 disease loci are in it under their own TRID with the thresholds coordinates. Pinned, sha256-checked downloads (Adotto Zenodo 8329210, STRchive commit `fc170ec`); Adotto loci overlapping a STRchive locus are kept, as PacBio does; the three PacBio `;INCLUDE_FAIL_READS` loci are tagged in the `.hg38.bed.gz` copy and untagged in the `.nofail.` copy TRGT reads; sorted, bgzipped, checked, with a manifest. |
+| `build_trgt_catalog.sh` | Builds `adotto_strchive_v2.29.1.nofail.hg38.bed.gz` (937,204 loci) for `--trgt_catalog`: PacBio's `adotto_strchive_20250827` recipe with STRchive v2.29.1 instead of v2.4.4, so all 82 disease loci are in it under their own TRID with the thresholds coordinates. Pinned, sha256-checked downloads (Adotto Zenodo 8329210, STRchive commit `fc170ec`); Adotto loci overlapping a STRchive locus are kept, as PacBio does; the three PacBio `;INCLUDE_FAIL_READS` loci are tagged in the `.hg38.bed.gz` copy and untagged in the `.nofail.` copy TRGT reads; sorted, bgzipped, checked, with a manifest. |
 | `build_trgt_catalog.py` | The merge, checks and manifest (called by the script). |
 | `tests/test_build_trgt_catalog.sh` | Unit test (no download). |
 | `fetch_trgt_catalog.sh` | Downloads PacBio's own `adotto_strchive_20250827` (937,195 loci, STRchive v2.4.4) from the WDL reference bundle and strips the tag; still usable as `--trgt_catalog`. |

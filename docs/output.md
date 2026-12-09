@@ -266,7 +266,7 @@ warning is logged. Nothing is written under `sex/` in that workflow.
 In the WGS workflow (Lidya addition, following PacBio HiFi-human-WGS-WDL v4.1.0) TRGT 5.1.0
 runs on the HiPhase haplotagged BAM (the aligned BAM when phasing is off) with the sample's
 karyotype, `--max-depth 150 --min-read-quality=-1.0`, and the catalog from `--trgt_catalog`.
-The genome-wide catalog is `adotto_strchive_v2.29.1` (937,133 loci: PacBio WDL v4.1.0's
+The genome-wide catalog is `adotto_strchive_v2.29.1` (937,204 loci: PacBio WDL v4.1.0's
 `adotto_strchive_20250827` recipe with STRchive v2.29.1; see docs/usage.md for the build); the
 `k8s` profile points `--trgt_catalog` at it on the reference volume. Without `--trgt_catalog`, or when that file does not exist (with a
 warning), the 82 STRchive v2.29.1 disease loci shipped in `assets/repeats/` are used. With
