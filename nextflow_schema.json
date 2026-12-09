@@ -333,7 +333,7 @@
             "title": "Methylation profiling options",
             "type": "object",
             "fa_icon": "fas fa-dna",
-            "description": "Options for summarizing CpG site probabilities for 5mC methylation.",
+            "description": "Options for CpG methylation (pb-CpG-tools, MethBat) and Fiber-seq.",
             "help_text": "These options control 5mC methylation probability calling from PacBio long-read sequencing data.",
             "properties": {
                 "skip_cpg": {
@@ -342,6 +342,22 @@
                     "description": "Skip CpG site probability for 5mC methylation calling",
                     "fa_icon": "fas fa-forward",
                     "help_text": "When enabled, the WGS workflow will skip CpG site 5mC methylation probability scoring."
+                },
+                "skip_methbat": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Skip MethBat (5mC / 5hmC pileup and CpG-island profile, PacBio WDL v4.1.0).",
+                    "help_text": "When enabled, the WGS workflow does not run MethBat pileup and profile and nothing is written under methbat/. pb-CpG-tools (--skip_cpg) is independent of this flag. A MethBat failure is retried once, then recorded in pipeline_info/<sample>.optional_failures.tsv.",
+                    "fa_icon": "fas fa-forward"
+                },
+                "methbat_regions": {
+                    "type": "string",
+                    "format": "file-path",
+                    "exists": true,
+                    "pattern": "^\\S+\\.tsv$",
+                    "description": "Regions TSV for methbat profile. Default: the GRCh38 CpG islands in assets/methbat/cpgIslandExt.sorted.hg38.tsv (the PacBio WDL v4.1.0 file).",
+                    "help_text": "A MethBat regions or background profile TSV (columns chrom, start, end and a label). The default is the UCSC hg38 cpgIslandExt track as PacBio ships it with MethBat and in the WDL reference bundle.",
+                    "fa_icon": "far fa-file-alt"
                 },
                 "skip_fiberseq": {
                     "type": "boolean",

@@ -115,7 +115,7 @@ nextflow run nf-core/pacvar \
    --outdir <OUTDIR>
 ```
 
-Optional Boolean parameters include: `skip_demultiplexing`, `skip_snp`, `skip_sv`, `skip_phase`, `skip_hificnv`, `skip_cpg`, `skip_fiberseq`, `skip_m6A_predict`, and `skip_ensemblvep`. With Nextflow 26.04 or later, provide Boolean parameters through a YAML or JSON parameter file using `-params-file`, for example `-params-file params.yml`.
+Optional Boolean parameters include: `skip_demultiplexing`, `skip_snp`, `skip_sv`, `skip_phase`, `skip_hificnv`, `skip_cpg`, `skip_methbat`, `skip_fiberseq`, `skip_m6A_predict`, and `skip_ensemblvep`. With Nextflow 26.04 or later, provide Boolean parameters through a YAML or JSON parameter file using `-params-file`, for example `-params-file params.yml`.
 
 The variant callers can be specified (on command line) using `--snv_caller <deepvariant/haplotypecaller>` and `--sv_caller <sawfish/pbsv>`.
 

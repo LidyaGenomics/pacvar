@@ -52,6 +52,8 @@ include { MITORSAW_HAPLOTYPE                                      } from '../mod
 include { KIVVI as KIVVI_KIV2                                     } from '../modules/nf-core/kivvi/main'
 include { KIVVI as KIVVI_D4Z4                                     } from '../modules/nf-core/kivvi/main'
 include { BCFTOOLS_SORT as BCFTOOLS_SORT_KIVVI                    } from '../modules/nf-core/bcftools/sort/main'
+include { METHBAT_PILEUP                                          } from '../modules/local/methbat/pileup/main'
+include { METHBAT_PROFILE                                         } from '../modules/local/methbat/profile/main'
 
 /*
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -539,6 +541,42 @@ workflow PACVAR {
                 )
 
             ch_versions = ch_versions.mix(PBCPGTOOLS_ALIGNEDBAMTOCPGSCORES.out.versions)
+        }
+
+        //
+        // Lidya: methylation with MethBat, as in PacBio HiFi-human-WGS-WDL v4.1.0 (which
+        // replaced pb-CpG-tools with it in v4.0.0): pileup of 5mC and 5hmC, haplotype-resolved,
+        // on the HiPhase haplotagged BAM, then `methbat profile` over CpG islands. Runs next to
+        // pb-CpG-tools, which stays on (the Genesus methylation UI reads its output).
+        // Without HiPhase the pileup has Total rows only (no hap1 / hap2); the status row says
+        // so. Optional: retried once, then ignored; the profile runs only for samples whose
+        // pileup succeeded. Published under <outdir>/methbat/.
+        //
+        if (!params.skip_methbat) {
+            methbat_bam_bai_ch = hiphase_enabled ? phased_bam_bai_ch : bam_bai_ch
+            def methbat_regions_file = file(params.methbat_regions ?: "${projectDir}/assets/methbat/cpgIslandExt.sorted.hg38.tsv", checkIfExists: true)
+
+            METHBAT_PILEUP(methbat_bam_bai_ch)
+            METHBAT_PROFILE(METHBAT_PILEUP.out.cpg, methbat_regions_file)
+
+            def methbat_unphased_note = 'unphased BAM (no HiPhase): Total rows only, no hap1 / hap2'
+            ch_optional_status = ch_optional_status
+                .mix(optionalStepStatus(ch_samples, METHBAT_PILEUP.out.cpg, 'methbat_pileup')
+                    .map { meta, step, status, detail ->
+                        [meta, step, status, status == 'ok' && !hiphase_enabled ? methbat_unphased_note : detail]
+                    })
+                .mix(optionalStepStatus(METHBAT_PILEUP.out.cpg.map { row -> row[0] }, METHBAT_PROFILE.out.profile, 'methbat_profile'))
+                // no 5mC pileup (pileup failed): the profile did not run
+                .mix(ch_samples
+                    .map { meta -> [meta, 'methbat_profile'] }
+                    .join(METHBAT_PILEUP.out.cpg.map { meta, _bed, _tbi -> [meta, 'ok'] }, remainder: true)
+                    .filter { _meta, step, pileup -> step != null && pileup == null }
+                    .map { meta, step, _pileup -> [meta, step, 'not_run', 'methbat_pileup failed'] })
+        }
+        else {
+            ch_optional_status = ch_optional_status
+                .mix(optionalStepNotRun(ch_samples, 'methbat_pileup', '--skip_methbat'))
+                .mix(optionalStepNotRun(ch_samples, 'methbat_profile', '--skip_methbat'))
         }
 
         //

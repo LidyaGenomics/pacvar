@@ -78,6 +78,14 @@
 
   > Pacific Biosciences. Kivvi: KIV2 and D4Z4 repeat genotyping from PacBio HiFi reads.
 
+- [MethBat](https://github.com/PacificBiosciences/MethBat) 1.2.0 (methylation pileup and region profiles, PacBio Software License)
+
+  > Pacific Biosciences. MethBat: batch tools for methylation analysis of PacBio HiFi data.
+
+- [UCSC CpG islands, hg38 cpgIslandExt](https://genome.ucsc.edu/cgi-bin/hgTables) (MethBat profile regions, as shipped with MethBat and in the PacBio WDL reference bundle, CC-BY-4.0)
+
+  > Gardiner-Garden M, Frommer M. CpG islands in vertebrate genomes. J Mol Biol. 1987;196(2):261-82. doi: 10.1016/0022-2836(87)90689-9
+
 - [Adotto tandem-repeat catalog](https://doi.org/10.5281/zenodo.8329210) (in PacBio's genome-wide TRGT catalog adotto_strchive_20250827, CC-BY-4.0)
 
   > English AC, Dolzhenko E, Ziaei Jam H, et al. Analysis and benchmarking of small and large genomic variants across tandem repeats. Nature Biotechnology. 2025. doi: 10.1038/s41587-024-02225-z

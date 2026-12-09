@@ -107,6 +107,7 @@ release:
 | pb-StarPhase | 2.3.0  | 2.2.0      | newer database (20261030)                                            |
 | MitorSaw    | 0.2.14  | 0.2.13     |                                                                      |
 | Kivvi       | 1.1.0   | 1.1.0      | `kiv2` and `d4z4`; VCF bgzipped and indexed                          |
+| MethBat     | 1.2.0   | 1.1.0      | pileup and CpG-island profile; pb-CpG-tools 3.0.0 also kept          |
 
 ### TRGT repeat catalog
 
@@ -162,10 +163,22 @@ It gets the phased SV VCF only with `--sv_caller sawfish`, as the PacBio WDL (wh
 is sawfish). With `--sv_caller pbsv` it runs without `--sv-vcf`: diplotypes then miss gene
 deletions that only show up as SVs (for example CYP2C19 or CYP2D6 deletions).
 
+### Methylation (MethBat and pb-CpG-tools)
+
+PacBio HiFi-human-WGS-WDL v4.1.0 scores methylation with MethBat (`methbat pileup` then
+`methbat profile` on CpG islands). pacvar runs MethBat 1.2.0 (`--skip_methbat` to turn it off)
+and keeps pb-CpG-tools 3.0.0 on as well (`--skip_cpg` to turn that off), because the Genesus
+methylation UI reads the pb-CpG-tools output. Both run on the HiPhase haplotagged BAM; without
+phasing MethBat writes combined (`Total`) values only. The profile uses the GRCh38 CpG islands
+in `assets/methbat/` unless `--methbat_regions` names another regions TSV. MethBat 1.2.0 instead
+of the WDL's 1.1.0: the pileup is the same; 1.2.0 only changes how `methbat profile` computes
+`compare_label` (independent of `summary_label`), which needs a background cohort pacvar does
+not pass.
+
 ### Optional analyses
 
-Paraphase, MitorSaw, pb-StarPhase, Kivvi (`kiv2`, `d4z4`), the TRGT dropout check and the TRGT
-plots are optional: a failed task is retried once with more resources, then ignored, so the
+Paraphase, MitorSaw, pb-StarPhase, Kivvi (`kiv2`, `d4z4`), MethBat (pileup, profile), the TRGT
+dropout check and the TRGT plots are optional: a failed task is retried once with more resources, then ignored, so the
 run still finishes with the SNV, SV and TRGT results. Each sample gets
 `<outdir>/pipeline_info/<sample>.optional_failures.tsv` with `ok`, `failed` or `not_run` per
 step (and one row per Paraphase region that failed); see docs/output.md. A Kivvi result from
