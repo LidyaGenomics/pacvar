@@ -7,8 +7,11 @@
 # minimum number of supporting reads per allele, the find_trgt_dropouts.py TSV, the
 # sample karyotype (XX / XY) and the TRGT catalog the VCF was made with (BED, plain or gz).
 #
-# Catalog matching (works with the shipped 82-locus STRchive catalog and with PacBio's
-# genome-wide adotto_strchive_20250827 catalog, which embeds STRchive v2.4.4 IDs):
+# Catalog matching. The ID match is the intended path: the shipped 82-locus STRchive catalog
+# and the genome-wide adotto_strchive_v2.29.1 catalog (assets/repeats/build_trgt_catalog.sh)
+# hold every disease locus under its own TRID with the thresholds coordinates, so steps 2 and
+# 3 are never used with them. They stay as the fallback for other catalogs, such as PacBio's
+# adotto_strchive_20250827, which embeds STRchive v2.4.4 (5 renamed IDs, 9 loci missing):
 #   1. the catalog TRID equals the thresholds TRID,
 #   2. else it equals an older STRchive ID of the same locus (PREVIOUS_IDS, flag
 #      matched_by_previous_id),
@@ -18,6 +21,10 @@
 #      can have other boundaries and other motifs than the disease locus, so its alleles are
 #      only scored when both boundaries are within COORD_TOLERANCE_BP of the disease locus;
 #      otherwise the status is no_call with the flag coordinate_match_unverified.
+# An ID or older-ID match is held to the same boundary rule when a catalog is given: a
+# locus with the right ID but other boundaries (an older STRchive definition, for example
+# CCD_RUNX2 in STRchive v2.4.4 starts 69 bp later) is no_call with the flag
+# catalog_boundaries_differ, because a shorter locus can under-count an expansion.
 # A disease locus with no catalog match gets status not_in_catalog: TRGT was never asked
 # to genotype it, which is different from a no_call. Without a catalog the VCF records are
 # used as the catalog (no not_in_catalog then: a missing locus is not_genotyped).
@@ -181,10 +188,19 @@ def read_catalog(path):
     return entries
 
 
-def match_catalog(loci, entries):
+def boundaries_close(locus, c_start, c_end):
+    start = locus["start_hg38_bed0"]
+    end = locus["end_hg38"]
+    if start is None or end is None:
+        return False
+    return abs(c_start - start) <= COORD_TOLERANCE_BP and abs(c_end - end) <= COORD_TOLERANCE_BP
+
+
+def match_catalog(loci, entries, check_id_boundaries=True):
     """Per thresholds TRID: (catalog TRID, how, boundaries_agree) with how in id /
     previous_id / coordinates, or (None, '', False) when the catalog has no such locus.
-    boundaries_agree: both catalog boundaries within COORD_TOLERANCE_BP of the locus."""
+    boundaries_agree: both catalog boundaries within COORD_TOLERANCE_BP of the locus (always
+    True for an ID match when check_id_boundaries is False)."""
     by_id = {}
     for entry in entries:
         by_id.setdefault(entry[3], entry)
@@ -197,11 +213,15 @@ def match_catalog(loci, entries):
     for locus in loci:
         trid = locus["trid"]
         if trid in by_id:
-            matches[trid] = (trid, "id", True)
+            entry = by_id[trid]
+            agree = boundaries_close(locus, entry[1], entry[2]) if check_id_boundaries else True
+            matches[trid] = (trid, "id", agree)
             continue
         old = [o for o in PREVIOUS_IDS.get(trid, []) if o in by_id]
         if old:
-            matches[trid] = (old[0], "previous_id", True)
+            entry = by_id[old[0]]
+            agree = boundaries_close(locus, entry[1], entry[2]) if check_id_boundaries else True
+            matches[trid] = (old[0], "previous_id", agree)
             continue
         start = locus["start_hg38_bed0"]
         end = locus["end_hg38"]
@@ -214,9 +234,7 @@ def match_catalog(loci, entries):
                     best = (c_trid, c_start, c_end)
                     best_overlap = overlap
             if best is not None and best_overlap >= MIN_COORD_OVERLAP * (end - start):
-                agree = (abs(best[1] - start) <= COORD_TOLERANCE_BP
-                         and abs(best[2] - end) <= COORD_TOLERANCE_BP)
-                matches[trid] = (best[0], "coordinates", agree)
+                matches[trid] = (best[0], "coordinates", boundaries_close(locus, best[1], best[2]))
                 continue
         matches[trid] = (None, "", False)
     return matches
@@ -419,7 +437,9 @@ def summarise(vcf_path, thresholds_path, prefix, sample_name, min_support,
         records = read_vcf(vcf_path, sample_name, keep)
     else:
         records = read_vcf(vcf_path, sample_name)
-        matches = match_catalog(loci, [(r["chrom"], r["pos"] - 1, r["end"], r["trid"]) for r in records])
+        # VCF positions are not the catalog BED coordinates: an ID match is trusted as is
+        matches = match_catalog(loci, [(r["chrom"], r["pos"] - 1, r["end"], r["trid"]) for r in records],
+                                check_id_boundaries=False)
     dropouts = read_dropouts(dropouts_path)
     dropout_check = dropouts is not None
     if not dropout_check:
@@ -452,6 +472,9 @@ def summarise(vcf_path, thresholds_path, prefix, sample_name, min_support,
         unscored = False
         if how == "coordinates" and not boundaries_agree:
             flags.add("coordinate_match_unverified")
+            unscored = True
+        elif how in ("id", "previous_id") and not boundaries_agree:
+            flags.add("catalog_boundaries_differ")
             unscored = True
         if rec is not None and patho and not any(
                 motif_match(p, m) for p in patho for m in rec["motifs"]):

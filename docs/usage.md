@@ -113,33 +113,91 @@ release:
 ### TRGT repeat catalog
 
 PacBio HiFi-human-WGS-WDL v4.1.0 genotypes the genome-wide catalog
-`adotto_strchive_20250827.hg38.bed.gz`: 937,195 loci, Adotto (Zenodo 8329210, CC-BY-4.0) plus
-STRchive v2.4.4 (CC-BY-4.0), 18,572,456 bytes, sha256
-`e10bb3ba113749d08467ebfd6f2eb69a93c4b8187652c30121416deaeb37d56e`. It is distributed only
-inside the PacBio reference bundle (`hifi-wdl-resources-v4.0.0-GRCh38.tar`, 3.16 GB,
-doi:10.5281/zenodo.21517827), as
-`hifi-wdl-resources-v4.0.0-GRCh38/GRCh38/trgt/adotto_strchive_20250827.hg38.bed.gz`:
+`adotto_strchive_20250827.hg38.bed.gz` (937,195 loci). Its recipe (the `trgt/README.md` of the
+PacBio reference bundle `hifi-wdl-resources-v4.0.0-GRCh38.tar`, doi:10.5281/zenodo.21517827)
+concatenates the Adotto catalog (Zenodo 8329210, 937,122 loci, CC-BY-4.0) with STRchive
+**v2.4.4** (73 loci, CC-BY-4.0), tags CANVAS_RFC1, FRDA_FXN and SCA27B_FGF14 with
+`;INCLUDE_FAIL_READS` and sorts. With STRchive v2.4.4, 9 of the 82 STRchive v2.29.1 disease
+loci are missing, 5 have older IDs and 2 have older boundaries (CCD_RUNX2 by 69 bp, CPEO_POLG
+by 9 bp), and 62 of its 73 STRchive loci overlap an Adotto locus that stays in the file, so
+TRGT genotypes those repeats twice with two definitions.
 
-```
-https://zenodo.org/records/21517827/files/hifi-wdl-resources-v4.0.0-GRCh38.tar?download=1
+pacvar's genome-wide catalog is the same recipe with STRchive **v2.29.1**:
+`adotto_strchive_v2.29.1.nofail.hg38.bed.gz`, built by `assets/repeats/build_trgt_catalog.sh`:
+
+```bash
+assets/repeats/build_trgt_catalog.sh <out_dir>
 ```
 
-`assets/repeats/fetch_trgt_catalog.sh <dir>` downloads only that member (HTTP range request,
-falling back to streaming the tar), checks the sha256, strips the `;INCLUDE_FAIL_READS` tag
-(as the WDL does before the main TRGT run; it marks CANVAS_RFC1, FRDA_FXN and SCA27B_FGF14
-for a fail-reads rescue that pacvar does not run yet), checks the locus count and TRID
-uniqueness, and writes `<dir>/adotto_strchive_20250827.nofail.hg38.bed.gz`. Pass that file as
-`--trgt_catalog`. The `k8s` profile sets
-`--trgt_catalog /opt/FASTA/pacbio/trgt/adotto_strchive_20250827.nofail.hg38.bed.gz` (the
-reference volume, `lidya-data-pvc`, subPath `datasets/FASTA`); this is a placeholder until the
-file is staged there.
+It downloads two pinned files (about 18 MB) and checks their sha256: Adotto
+`adotto_repeats.hg38.bed.gz` (sha256 `c9deb43b5e80b7b50e42df4b5a23a06dc8c79d5309f04cb75b0307e4c16652c3`)
+and STRchive v2.29.1 `data/catalogs/STRchive-disease-loci.hg38.TRGT.bed` at commit
+`fc170ec35586a8d9a75ff5147a8adcc62b96ae15` (sha256
+`723b51ae9ec013dc6cc29bdadea6821a49dd1cde02bea1e1ab74becbedef9077`, the same file as the shipped
+82-locus catalog). Then `build_trgt_catalog.py`:
+
+- drops each Adotto locus that overlaps a STRchive locus, so a disease locus has one definition
+  only (71 Adotto loci; listed in `adotto_strchive_v2.29.1.hg38.replaced_adotto_loci.tsv`).
+  PacBio keeps both; this is the one deliberate difference from their recipe;
+- tags CANVAS_RFC1, FRDA_FXN and SCA27B_FGF14 with `;INCLUDE_FAIL_READS` as PacBio does
+  (`adotto_strchive_v2.29.1.hg38.bed.gz`) and writes the copy without the tag
+  (`adotto_strchive_v2.29.1.nofail.hg38.bed.gz`). The WDL strips the tag before the main TRGT
+  run (the tag only asks for an optional fail-reads rescue, which pacvar does not run), so the
+  `nofail` file is the one to pass as `--trgt_catalog`;
+- sorts chr1..chr22, chrX, chrY (the GRCh38 no-alt FASTA order), then start, end, TRID, and
+  bgzips. The same inputs give the same file;
+- checks every line (4 columns, start < end, chr1-22/X/Y only, `ID`, `MOTIFS`, `STRUC` present,
+  motifs of A/C/G/T/N, every `STRUC` motif listed in `MOTIFS`), unique TRIDs, no overlapping
+  loci, and that every TRID of `assets/repeats/disease_loci_thresholds.hg38.tsv` is in the
+  catalog with the thresholds coordinates. Any failure stops the build without output;
+- writes `adotto_strchive_v2.29.1.hg38.manifest.json`: input URLs, versions and sha256, tool
+  versions, output sha256 (also of the uncompressed BED, which does not depend on the bgzip
+  build) and locus counts.
+
+Result of the build on 2026-12-09 (htslib 1.22.1 bgzip): 937,133 loci (937,122 Adotto, 71
+replaced, 82 STRchive), all 82 disease loci by ID with the thresholds coordinates;
+`adotto_strchive_v2.29.1.nofail.hg38.bed.gz` sha256
+`59244815e0d85424720078a279e8f1fe913035a3725a582c61c6cf7a35086618`, uncompressed BED sha256
+`d3fb2dbe262b043560f7ee815248ddd3660b5829564251d3f450539c184ddb92`.
+`trgt validate --genome <GRCh38 FASTA> --repeats <catalog>` (TRGT 5.x) checks the catalog
+against the FASTA used for genotyping; run it once after staging (it was not run locally).
+
+Stage the built catalog on the reference volume at the path the `k8s` profile sets,
+`/opt/FASTA/pacbio/trgt/adotto_strchive_v2.29.1.nofail.hg38.bed.gz`. Task pods mount
+`lidya-data-pvc`, subPath `datasets/FASTA`, read-only at `/opt/FASTA` (`k8s.config`), so the
+file goes to `datasets/FASTA/pacbio/trgt/` on that volume, together with the manifest and the
+tagged copy for the record:
+
+```text
+<lidya-data-pvc>/datasets/FASTA/pacbio/trgt/
+    adotto_strchive_v2.29.1.nofail.hg38.bed.gz      <- --trgt_catalog
+    adotto_strchive_v2.29.1.hg38.bed.gz
+    adotto_strchive_v2.29.1.hg38.manifest.json
+    adotto_strchive_v2.29.1.hg38.replaced_adotto_loci.tsv
+```
+
+Copy them with whatever already writes to that volume (it is read-only in task pods), then
+compare the sha256 of the staged `nofail` file with the manifest
+(`outputs.nofail_bed.sha256`). Until the file is there, `k8s` runs warn and use the shipped
+82-locus catalog.
+
+PacBio's own file still works: `assets/repeats/fetch_trgt_catalog.sh <dir>` downloads only
+the `adotto_strchive_20250827.hg38.bed.gz` member of the 3.16 GB bundle (HTTP range request,
+falling back to streaming the tar; 18,572,456 bytes, sha256
+`e10bb3ba113749d08467ebfd6f2eb69a93c4b8187652c30121416deaeb37d56e`), strips the tag and writes
+`<dir>/adotto_strchive_20250827.nofail.hg38.bed.gz` for `--trgt_catalog`. With it the disease
+table matches 5 loci by their older ID, the 9 loci added after STRchive v2.4.4 only by
+coordinates to generic Adotto loci with other boundaries (`no_call`,
+`coordinate_match_unverified`), and CCD_RUNX2 by ID with older boundaries (`no_call`,
+`catalog_boundaries_differ`).
 
 Without `--trgt_catalog`, or when the file does not exist (the run warns), TRGT uses the 82
 STRchive v2.29.1 disease loci shipped in `assets/repeats/`. The disease-locus table works with
-both: loci are matched by TRID, older STRchive ID or coordinates, and the STRchive v2.29.1
-loci the genome-wide catalog lacks are reported as `not_in_catalog` (or, when a different
-Adotto locus overlaps them, as `no_call` with `coordinate_match_unverified`: its boundaries and
-motifs are not the disease locus's, so it is not scored). Which catalog ran is in the
+both: loci are matched by TRID (all 82 with the shipped and the `adotto_strchive_v2.29.1`
+catalogs). For other catalogs older STRchive IDs and coordinates are the fallback: loci the
+catalog lacks are `not_in_catalog`; a different Adotto locus over them, or the right ID with
+boundaries more than 10 bp away, is `no_call` (`coordinate_match_unverified`,
+`catalog_boundaries_differ`), because its boundaries or motifs are not the disease locus's. Which catalog ran is in the
 `trgt_catalog` columns of `disease_loci.tsv` and in a `trgt_catalog` row of
 `pipeline_info/<sample>.optional_failures.tsv` (`not_run` when the shipped catalog was used). TRGT plots are drawn for
 the disease loci only. Resources: with the genome-wide catalog TRGT gets the WDL size (16

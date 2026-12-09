@@ -246,9 +246,10 @@ workflow PACVAR {
         }
 
     // TRGT catalog and disease-locus thresholds.
-    // Catalog: --trgt_catalog, the PacBio WDL v4.1.0 default being the genome-wide
-    // adotto_strchive_20250827.hg38.bed.gz (937,195 loci; docs/usage.md, fetched with
-    // assets/repeats/fetch_trgt_catalog.sh). Without it, or when the file is not there (the
+    // Catalog: --trgt_catalog, a genome-wide catalog: adotto_strchive_v2.29.1 (PacBio WDL
+    // v4.1.0 recipe with STRchive v2.29.1, assets/repeats/build_trgt_catalog.sh) or PacBio's
+    // adotto_strchive_20250827 (assets/repeats/fetch_trgt_catalog.sh); docs/usage.md.
+    // Without it, or when the file is not there (the
     // k8s profile names a PVC path that may not be staged yet), the shipped 82-locus STRchive
     // v2.29.1 disease catalog is used, with a warning. meta.genome_wide sizes TRGT_GENOTYPE.
     def shipped_trgt_catalog = file("${projectDir}/assets/repeats/STRchive-disease-loci.v2.29.1.hg38.TRGT.bed", checkIfExists: true)
@@ -264,7 +265,7 @@ workflow PACVAR {
             trgt_catalog_fallback = "genome-wide catalog ${params.trgt_catalog} not found: used the shipped 82-locus STRchive v2.29.1 disease catalog".toString()
         }
         if (!given_catalog.exists() && (!params.skip_trgt || params.workflow == 'repeat')) {
-            log.warn("TRGT catalog ${params.trgt_catalog} not found: using the shipped 82-locus STRchive disease catalog instead (assets/repeats/fetch_trgt_catalog.sh stages the genome-wide one, see docs/usage.md).")
+            log.warn("TRGT catalog ${params.trgt_catalog} not found: using the shipped 82-locus STRchive disease catalog instead (assets/repeats/build_trgt_catalog.sh builds the genome-wide one, see docs/usage.md).")
         }
     }
     def trgt_catalog_ch = channel.value([[id: trgt_catalog_file.name, genome_wide: trgt_catalog_file != shipped_trgt_catalog], trgt_catalog_file])

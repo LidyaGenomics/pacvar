@@ -266,12 +266,13 @@ warning is logged. Nothing is written under `sex/` in that workflow.
 In the WGS workflow (Lidya addition, following PacBio HiFi-human-WGS-WDL v4.1.0) TRGT 5.1.0
 runs on the HiPhase haplotagged BAM (the aligned BAM when phasing is off) with the sample's
 karyotype, `--max-depth 150 --min-read-quality=-1.0`, and the catalog from `--trgt_catalog`.
-The PacBio WDL catalog is the genome-wide `adotto_strchive_20250827` (937,195 loci; see
-docs/usage.md for the download); the `k8s` profile points `--trgt_catalog` at it on the
-reference volume. Without `--trgt_catalog`, or when that file does not exist (with a
+The genome-wide catalog is `adotto_strchive_v2.29.1` (937,133 loci: PacBio WDL v4.1.0's
+`adotto_strchive_20250827` recipe with STRchive v2.29.1; see docs/usage.md for the build); the
+`k8s` profile points `--trgt_catalog` at it on the reference volume. Without `--trgt_catalog`, or when that file does not exist (with a
 warning), the 82 STRchive v2.29.1 disease loci shipped in `assets/repeats/` are used. With
 either catalog a summary step then writes one row per known disease locus (the 82 STRchive
-v2.29.1 loci, matched to the catalog by TRID, by an older STRchive ID, or by coordinates), and
+v2.29.1 loci, matched to the catalog by TRID; an older STRchive ID or coordinates only for
+other catalogs such as PacBio's `adotto_strchive_20250827`), and
 only the disease loci TRGT genotyped are plotted; the other catalog loci are in the VCF only.
 In the `repeat` workflow the catalog is `--intervals` and the plots follow `repeat_id`; no
 disease-locus table is written there.
@@ -317,18 +318,22 @@ locus becomes `no_call`. The pipeline warns at startup in that case.
     catalog TRID matched; the catalog locus covering at least half of the disease locus was
     used), `coordinate_match_unverified` (a coordinate match whose catalog locus boundaries
     differ from the disease locus by more than 10 bp, for example a generic Adotto locus:
-    status `no_call`), `pathogenic_motif_not_in_catalog` (the catalog locus MOTIFS lack the
+    status `no_call`), `catalog_boundaries_differ` (the catalog has the disease locus ID, or
+    an older STRchive ID, with boundaries more than 10 bp away, for example `CCD_RUNX2` in
+    STRchive v2.4.4: status `no_call`, a shorter locus can under-count an expansion),
+    `pathogenic_motif_not_in_catalog` (the catalog locus MOTIFS lack the
     pathogenic motif, so TRGT `MC` has no pathogenic-motif count: status `no_call`, and
     `repeat_count` is only the length / motif length estimate with `count_from_length`),
     `matched_by_previous_id` (the catalog uses the older STRchive ID, for example
-    `pre-MIR7-2_CHNG3` in the genome-wide catalog's STRchive v2.4.4 for `CHNG3_MIR7-2`),
+    `pre-MIR7-2_CHNG3` in PacBio's catalog's STRchive v2.4.4 for `CHNG3_MIR7-2`),
     `not_in_catalog`. `not_in_catalog` means the catalog has no such locus (for example the
-    nine loci STRchive added after v2.4.4 when the genome-wide catalog is used), so TRGT never
+    nine loci STRchive added after v2.4.4 when PacBio's `adotto_strchive_20250827` is used), so TRGT never
     looked at it: allele fields are empty and it is neither normal nor `no_call`. A
     `no_call` at a disease locus means not assessable (for example a possible large expansion
     that no read spans), never normal. The status is `no_call` when an allele is under the
     read threshold, the genotype is partial, the count is not a pathogenic-motif count of the
-    disease locus (`coordinate_match_unverified`, `pathogenic_motif_not_in_catalog`; the
+    disease locus (`coordinate_match_unverified`, `catalog_boundaries_differ`,
+    `pathogenic_motif_not_in_catalog`; the
     ranges are in pathogenic-motif repeat units), or the dropouts file reports `FullDropout`
     (`possible_dropout`). Strict dropout rule (owner decision 2026-12-09): `HaplotypeDropout`
     and `PhasingDropout` also make the locus `no_call` whatever the genotype, heterozygous

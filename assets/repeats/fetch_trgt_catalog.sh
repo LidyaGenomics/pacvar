@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #
-# Lidya: fetch PacBio's genome-wide TRGT catalog (PacBio HiFi-human-WGS-WDL v4.1.0 default),
+# Lidya: fetch PacBio's genome-wide TRGT catalog (PacBio HiFi-human-WGS-WDL v4.1.0 default; pacvar
+# builds its own with STRchive v2.29.1 instead: build_trgt_catalog.sh),
 # check it and write the copy pacvar uses (--trgt_catalog).
 #
 #   assets/repeats/fetch_trgt_catalog.sh <out_dir>

@@ -205,4 +205,31 @@ python3 "$SCRIPT" "$OUT/hd3.vcf" "$TSV" "$OUT/hd3" S1 2 "[]" XX "$OUT/hd3.bed" a
 check HD_HTT status no_call "$OUT/hd3.disease_loci.tsv"
 check HD_HTT flags count_from_length,dropout_check_unavailable,pathogenic_motif_not_in_catalog "$OUT/hd3.disease_loci.tsv"
 
+# 8. the shipped STRchive catalog (the same 82 loci build_trgt_catalog.sh puts into the
+#    genome-wide adotto_strchive_v2.29.1 catalog): every disease locus matches by its own ID
+#    with the thresholds coordinates, so no fallback flag appears on any row.
+python3 "$SCRIPT" "$HERE/tiny.trgt.vcf" "$TSV" "$OUT/shipped" S1 2 "$HERE/tiny.trgt.dropouts.txt" XX \
+    "$ROOT/assets/repeats/STRchive-disease-loci.v2.29.1.hg38.TRGT.bed" STRchive-disease-loci.v2.29.1.hg38.TRGT.bed false
+T="$OUT/shipped.disease_loci.tsv"
+fallback=$(awk -F'\t' 'NR==1{for(i=1;i<=NF;i++) h[$i]=i; next} $(h["flags"]) ~ /matched_by|not_in_catalog|coordinate_match_unverified|catalog_boundaries_differ/ {print $(h["trid"])}' "$T")
+[ -z "$fallback" ] && echo "ok   shipped catalog: all loci by ID, no fallback flags" || { echo "FAIL shipped catalog fallback rows: $fallback"; fail=1; }
+check HD_HTT status full_mutation "$T"
+# 9. right ID, other boundaries (an older STRchive definition: start 69 bp later, as
+#    CCD_RUNX2 in v2.4.4): not scored
+printf 'chr4\t3074945\t3074969\tID=HD_HTT;MOTIFS=CAG,CCG;STRUC=<TR>\n' > "$OUT/hd4.bed"
+{
+    printf '##fileformat=VCFv4.2\n'
+    printf '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n'
+    printf 'chr4\t3074946\t.\tN\t.\t.\t.\tTRID=HD_HTT;END=3074969;MOTIFS=CAG,CCG;STRUC=<TR>\tGT:AL:ALLR:SD:MC:MS:AP:AM\t1/2:57,126:.:12,11:19_0,42_0:.:.:.\n'
+} > "$OUT/hd4.vcf"
+python3 "$SCRIPT" "$OUT/hd4.vcf" "$TSV" "$OUT/hd4" S1 2 "[]" XX "$OUT/hd4.bed" old.bed.gz true
+check HD_HTT status no_call "$OUT/hd4.disease_loci.tsv"
+check HD_HTT allele2_status no_call "$OUT/hd4.disease_loci.tsv"
+check HD_HTT flags catalog_boundaries_differ,dropout_check_unavailable "$OUT/hd4.disease_loci.tsv"
+# same ID within the tolerance (9 bp, as CPEO_POLG in v2.4.4): scored
+printf 'chr4\t3074885\t3074969\tID=HD_HTT;MOTIFS=CAG,CCG;STRUC=<TR>\n' > "$OUT/hd5.bed"
+python3 "$SCRIPT" "$OUT/hd4.vcf" "$TSV" "$OUT/hd5" S1 2 "[]" XX "$OUT/hd5.bed" old.bed.gz true
+check HD_HTT status full_mutation "$OUT/hd5.disease_loci.tsv"
+check HD_HTT flags dropout_check_unavailable "$OUT/hd5.disease_loci.tsv"
+
 [ "$fail" -eq 0 ] && echo "PASS" || { echo "FAILED"; exit 1; }

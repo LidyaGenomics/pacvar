@@ -24,19 +24,23 @@ MODY8_CEL). The summary never computes a status for them: status is `no_call` wi
 The ranges are curated literature estimates. STRchive states: "All information should be
 verified." Clinical cut-offs shown to users need clinician sign-off.
 
-## Genome-wide catalog (PacBio WDL default)
+## Genome-wide catalog
 
-PacBio HiFi-human-WGS-WDL v4.1.0 genotypes the genome-wide catalog
-`adotto_strchive_20250827.hg38.bed.gz` (937,195 loci; STRchive v2.4.4 plus Adotto, sha256
-`e10bb3ba113749d08467ebfd6f2eb69a93c4b8187652c30121416deaeb37d56e`). It is only distributed
-inside the 3.16 GB reference bundle (Zenodo 10.5281/zenodo.21517827), so it is not shipped
-here. `fetch_trgt_catalog.sh <dir>` downloads just that member, checks it, strips the
-`;INCLUDE_FAIL_READS` tag as the WDL does, and writes
-`<dir>/adotto_strchive_20250827.nofail.hg38.bed.gz` for `--trgt_catalog` (docs/usage.md; the
-`k8s` profile already points at a path on the reference volume). The shipped STRchive
-catalog above stays the fallback. The disease summary matches loci by TRID, by the older
-STRchive v2.4.4 ID for renamed loci, then by coordinates; STRchive v2.29.1 loci the catalog
-lacks get status `not_in_catalog`.
+| File | What |
+|---|---|
+| `build_trgt_catalog.sh` | Builds `adotto_strchive_v2.29.1.nofail.hg38.bed.gz` (937,133 loci) for `--trgt_catalog`: PacBio's `adotto_strchive_20250827` recipe with STRchive v2.29.1 instead of v2.4.4, so all 82 disease loci are in it under their own TRID with the thresholds coordinates. Pinned, sha256-checked downloads (Adotto Zenodo 8329210, STRchive commit `fc170ec`); Adotto loci overlapping a STRchive locus are replaced by it; the three PacBio `;INCLUDE_FAIL_READS` loci are tagged in the `.hg38.bed.gz` copy and untagged in the `.nofail.` copy TRGT reads; sorted, bgzipped, checked, with a manifest. |
+| `build_trgt_catalog.py` | The merge, checks and manifest (called by the script). |
+| `tests/test_build_trgt_catalog.sh` | Unit test (no download). |
+| `fetch_trgt_catalog.sh` | Downloads PacBio's own `adotto_strchive_20250827` (937,195 loci, STRchive v2.4.4) from the WDL reference bundle and strips the tag; still usable as `--trgt_catalog`. |
+
+PacBio HiFi-human-WGS-WDL v4.1.0 genotypes `adotto_strchive_20250827.hg38.bed.gz` (sha256
+`e10bb3ba113749d08467ebfd6f2eb69a93c4b8187652c30121416deaeb37d56e`), only distributed inside
+the 3.16 GB reference bundle (Zenodo 10.5281/zenodo.21517827). Its STRchive v2.4.4 part lacks 9
+of the 82 v2.29.1 loci, uses older IDs for 5 and older boundaries for 2, which is why pacvar
+builds its own. Build, checks, results and how to stage the file on the reference volume:
+docs/usage.md, "TRGT repeat catalog". The shipped STRchive catalog above stays the fallback.
+The disease summary matches loci by TRID (all 82 with the built and the shipped catalog); older
+STRchive IDs and coordinates are only the fallback for other catalogs.
 
 ## Licences and attribution
 
@@ -44,5 +48,5 @@ lacks get status `not_in_catalog`.
   Hiatt L, Weisburd B, Dolzhenko E, et al. STRchive: a dynamic resource detailing population-level
   and locus-specific insights at tandem repeat disease loci. Genome Medicine 2025.
   doi:10.1186/s13073-025-01454-4. https://github.com/dashnowlab/STRchive
-- Adotto (only if the genome-wide catalog is used): CC-BY-4.0, Zenodo 8329210.
+- Adotto (only if a genome-wide catalog is used): CC-BY-4.0, Zenodo 8329210.
 - TRGT itself is under the PacBio Software License.

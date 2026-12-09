@@ -2,12 +2,13 @@
 // One row per locus in the thresholds TSV (assets/repeats/disease_loci_thresholds.hg38.tsv):
 // allele lengths, pathogenic-motif repeat counts, support reads, the STRchive ranges and a
 // status (normal, intermediate, premutation, full_mutation, no_call, not_in_catalog). Genesus
-// shows this table. Disease loci are matched to the TRGT catalog by TRID (also older STRchive
-// IDs) or coordinates, so the shipped STRchive catalog and PacBio's genome-wide
-// adotto_strchive catalog both work; a locus the catalog lacks is not_in_catalog.
-// A coordinate match with other boundaries, or a catalog locus without the pathogenic motif
-// in MOTIFS, is no_call (coordinate_match_unverified, pathogenic_motif_not_in_catalog): the
-// status needs the pathogenic-motif count. The catalog name and genome_wide (meta2) are
+// shows this table. Disease loci are matched to the TRGT catalog by TRID; the shipped STRchive
+// catalog and the genome-wide adotto_strchive_v2.29.1 hold all of them by TRID. Older STRchive
+// IDs and coordinates are the fallback for other catalogs (PacBio's adotto_strchive_20250827);
+// a locus the catalog lacks is not_in_catalog. A match whose boundaries differ by more than
+// 10 bp, or a catalog locus without the pathogenic motif in MOTIFS, is no_call
+// (coordinate_match_unverified, catalog_boundaries_differ, pathogenic_motif_not_in_catalog):
+// the status needs the pathogenic-motif count. The catalog name and genome_wide (meta2) are
 // written to the trgt_catalog columns.
 // A disease locus listed by TRGT_DROPOUTS (find_trgt_dropouts.py) or with an allele below
 // min_support reads is never reported as normal.
