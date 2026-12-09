@@ -106,6 +106,7 @@ release:
 | Paraphase   | 4.1.0   | 4.1.0      |                                                                      |
 | pb-StarPhase | 2.3.0  | 2.2.0      | newer database (20261030)                                            |
 | MitorSaw    | 0.2.14  | 0.2.13     |                                                                      |
+| Kivvi       | 1.1.0   | 1.1.0      | `kiv2` and `d4z4`; VCF bgzipped and indexed                          |
 
 ### TRGT repeat catalog
 
@@ -159,8 +160,8 @@ deletions that only show up as SVs (for example CYP2C19 or CYP2D6 deletions).
 
 ### Optional analyses
 
-Paraphase, MitorSaw, pb-StarPhase, the TRGT dropout check and the TRGT plots (Kivvi too, once
-added) are optional: a failed task is retried once with more resources, then ignored, so the
+Paraphase, MitorSaw, pb-StarPhase, Kivvi (`kiv2`, `d4z4`), the TRGT dropout check and the TRGT
+plots are optional: a failed task is retried once with more resources, then ignored, so the
 run still finishes with the SNV, SV and TRGT results. Each sample gets
 `<outdir>/pipeline_info/<sample>.optional_failures.tsv` with `ok`, `failed` or `not_run` per
 step (and one row per Paraphase region that failed); see docs/output.md.

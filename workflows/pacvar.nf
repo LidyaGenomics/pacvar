@@ -47,6 +47,9 @@ include { BCFTOOLS_STATS                                          } from '../mod
 include { PARAPHASE                                               } from '../modules/nf-core/paraphase/main'
 include { PBSTARPHASE_DIPLOTYPE                                   } from '../modules/local/pbstarphase/diplotype/main'
 include { MITORSAW_HAPLOTYPE                                      } from '../modules/nf-core/mitorsaw/haplotype/main'
+include { KIVVI as KIVVI_KIV2                                     } from '../modules/nf-core/kivvi/main'
+include { KIVVI as KIVVI_D4Z4                                     } from '../modules/nf-core/kivvi/main'
+include { BCFTOOLS_SORT as BCFTOOLS_SORT_KIVVI                    } from '../modules/nf-core/bcftools/sort/main'
 
 /*
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -359,6 +362,35 @@ workflow PACVAR {
         }
         else {
             ch_optional_status = ch_optional_status.mix(optionalStepNotRun(ch_samples, 'mitorsaw', '--skip_mitorsaw'))
+        }
+
+        //
+        // Lidya: LPA KIV2 and FSHD D4Z4 repeat copy number with Kivvi 1.1.0, as in PacBio
+        // HiFi-human-WGS-WDL v4.1.0: on the plain aligned BAM, one run per target, VCF bgzipped
+        // and tabix-indexed. Needs 25-30x WGS (30x or more for D4Z4). Optional: retried once,
+        // then ignored (the WDL logs "presumably due to low coverage" and goes on); the result
+        // per sample and target is in optional_failures.tsv. Published under
+        // <outdir>/repeats/kivvi/.
+        //
+        if (!params.skip_kivvi) {
+            KIVVI_KIV2(bam_bai_ch, 'kiv2')
+            KIVVI_D4Z4(bam_bai_ch, 'd4z4')
+
+            BCFTOOLS_SORT_KIVVI(
+                KIVVI_KIV2.out.vcf.map { meta, vcf -> [meta + [kivvi_target: 'kiv2'], vcf] }
+                    .mix(KIVVI_D4Z4.out.vcf.map { meta, vcf -> [meta + [kivvi_target: 'd4z4'], vcf] })
+            )
+            ch_kivvi_vcf = BCFTOOLS_SORT_KIVVI.out.vcf
+                .join(BCFTOOLS_SORT_KIVVI.out.index)
+                .map { meta, vcf, tbi -> [meta - meta.subMap('kivvi_target'), meta.kivvi_target, vcf, tbi] }
+            ch_optional_status = ch_optional_status
+                .mix(optionalStepStatus(ch_samples, ch_kivvi_vcf.filter { row -> row[1] == 'kiv2' }, 'kivvi_kiv2'))
+                .mix(optionalStepStatus(ch_samples, ch_kivvi_vcf.filter { row -> row[1] == 'd4z4' }, 'kivvi_d4z4'))
+        }
+        else {
+            ch_optional_status = ch_optional_status
+                .mix(optionalStepNotRun(ch_samples, 'kivvi_kiv2', '--skip_kivvi'))
+                .mix(optionalStepNotRun(ch_samples, 'kivvi_d4z4', '--skip_kivvi'))
         }
 
         // Co-phase all available SNV and SV calls in a single HiPhase invocation.

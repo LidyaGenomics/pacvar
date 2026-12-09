@@ -53,6 +53,8 @@ IMAGES=(
     "quay.io/biocontainers/pbstarphase:2.3.0--h9ee0642_0"
     # mitochondria (MitorSaw 0.2.14)
     "quay.io/biocontainers/mitorsaw:0.2.14--h9ee0642_0"
+    # LPA KIV2 and FSHD D4Z4 repeat copy number (Kivvi 1.1.0, nf-core module image)
+    "community.wave.seqera.io/library/kivvi:1.1.0--0ab7895bae051106"
     # annotation
     "community.wave.seqera.io/library/ensembl-vep_perl-math-cdf:1e13f65f931a6954"
     # VCF handling

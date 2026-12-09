@@ -438,6 +438,13 @@
                     "description": "Skip MitorSaw (mitochondrial variants with heteroplasmy).",
                     "help_text": "When enabled, the WGS workflow does not run MitorSaw and nothing is written under mito/. MitorSaw needs chrM in the reference.",
                     "fa_icon": "fas fa-forward"
+                },
+                "skip_kivvi": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Skip Kivvi (LPA KIV2 and FSHD D4Z4 repeat copy number).",
+                    "help_text": "When enabled, the WGS workflow does not run Kivvi kiv2 and d4z4 and nothing is written under repeats/kivvi/. Kivvi needs 25-30x WGS (30x or more for D4Z4); a failure is retried once, then recorded in pipeline_info/<sample>.optional_failures.tsv.",
+                    "fa_icon": "fas fa-forward"
                 }
             }
         },

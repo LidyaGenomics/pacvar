@@ -74,6 +74,14 @@
 
   > Pacific Biosciences. MitorSaw: mitochondrial variant caller for PacBio HiFi reads.
 
+- [Kivvi](https://github.com/PacificBiosciences/kivvi) 1.1.0 (LPA KIV2 and D4Z4 repeat copy number, PacBio Software License)
+
+  > Pacific Biosciences. Kivvi: KIV2 and D4Z4 repeat genotyping from PacBio HiFi reads.
+
+- [Adotto tandem-repeat catalog](https://doi.org/10.5281/zenodo.8329210) (in PacBio's genome-wide TRGT catalog adotto_strchive_20250827, CC-BY-4.0)
+
+  > English AC, Dolzhenko E, Ziaei Jam H, et al. Analysis and benchmarking of small and large genomic variants across tandem repeats. Nature Biotechnology. 2025. doi: 10.1038/s41587-024-02225-z
+
 - [pysam](https://github.com/pysam-developers/pysam)
 
   > Heger A, Jacobs K, et al. pysam: Python interface for the SAM/BAM sequence alignment and mapping format.
