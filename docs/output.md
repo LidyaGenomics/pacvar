@@ -466,14 +466,20 @@ finished, in the official `pgkb/pharmcat:3.4.0` image:
    variant sites only) are written as homozygous reference.
 2. Positions whose mean depth in the haplotagged BAM is under `--pharmcat_min_coverage`
    (default 10) are removed, so a reference genotype is only assumed where reads were seen;
-   PharmCAT treats removed positions as missing. The WDL used mosdepth for this, here
+   PharmCAT treats removed positions as missing. Each position is judged by its own region
+   only, so a low-depth SNV inside the span of a passing indel is removed (the WDL's
+   `bcftools view --regions-file` kept any record overlapping a passing region). The WDL used mosdepth for this, here
    `samtools bedcov -j` (same read filter). When no position passes, PharmCAT fails and is
    ignored.
 3. `pharmcat -po <outside calls>`: the pb-StarPhase TSV is passed as outside calls, without
    rows PharmCAT cannot use (`NO_MATCH`, `NO_READS` as in the WDL, and the `Multiple` /
    `Unknown` placeholders StarPhase writes for ambiguous calls). An outside call overrides
    PharmCAT's own VCF call for that gene (PharmCAT notes this in the report); genes without
-   a usable outside call are called by PharmCAT from the VCF.
+   a usable outside call are called by PharmCAT from the VCF. For a gene StarPhase found
+   ambiguous (`Multiple` / `Unknown`), the report therefore shows PharmCAT's own VCF call,
+   which can look more certain than StarPhase was, or no call for genes PharmCAT cannot call
+   from a VCF (CYP2D6, HLA-A, HLA-B). These genes are listed in
+   `<sample>.pharmcat.starphase_ambiguous.tsv` so a reviewer can see them.
 
 PharmCAT is optional: a failed task is ignored at once (only an out-of-memory kill is retried,
 once) (`pharmcat failed` in `pipeline_info/<sample>.optional_failures.tsv`; `not_run` when
@@ -490,6 +496,9 @@ pb-StarPhase did not run or did not finish). The BAM and VCF must use `chr##` co
   - `<sample>.pharmcat.phenotype.json`: phenotyper output (genes, diplotypes, phenotypes)
   - `<sample>.pharmcat.match.json`: PharmCAT's own named-allele matches from the VCF
   - `<sample>.pharmcat.outside_calls.tsv`: the StarPhase rows actually passed to PharmCAT
+  - `<sample>.pharmcat.starphase_ambiguous.tsv`: the StarPhase rows not passed because
+    StarPhase found the gene ambiguous (`Multiple` / `Unknown`); the report shows PharmCAT's
+    own VCF call (or no call) for these genes
 
 </details>
 

@@ -11,14 +11,22 @@
 //      kept where there were reads. The WDL used mosdepth --by; here samtools bedcov -j (same
 //      default read filter: unmapped, secondary, QC-fail and duplicate reads excluded,
 //      deletions not counted) gives the per-region base sum, divided by the region length.
-//      When no record passes, the task fails (and is then ignored as an optional step).
+//      Each record is judged by its own region only (bedcov keeps the input order, so the n-th
+//      depth line belongs to the n-th record): a low-depth SNV inside a passing indel's span is
+//      removed. The WDL filtered with bcftools view --regions-file, which keeps any record that
+//      overlaps a passing region (even with --regions-overlap pos, as the SNV's POS lies in the
+//      indel's span). When no record passes, the task fails (and is then ignored as an optional step).
 //   3. pharmcat with -po <outside calls>: the StarPhase TSV (#gene<TAB>diplotype) without the
 //      rows PharmCAT cannot use (NO_MATCH, NO_READS as in the WDL; also Multiple / Unknown,
 //      which StarPhase writes for ambiguous calls and PharmCAT would report as undocumented
 //      alleles). An outside call overrides PharmCAT's own VCF call for that gene; genes
-//      without a usable outside call are called from the VCF.
-// Outputs: <prefix>.pharmcat.report.{json,html}, .phenotype.json, .match.json and the outside
-// calls actually passed (<prefix>.pharmcat.outside_calls.tsv).
+//      without a usable outside call are called from the VCF. The genes StarPhase found
+//      ambiguous (Multiple / Unknown) are written to <prefix>.pharmcat.starphase_ambiguous.tsv:
+//      for them the PharmCAT report shows PharmCAT's own VCF call (which can look more certain
+//      than StarPhase was), or no call for genes PharmCAT cannot call from a VCF (CYP2D6, HLA).
+// Outputs: <prefix>.pharmcat.report.{json,html}, .phenotype.json, .match.json, the outside
+// calls actually passed (<prefix>.pharmcat.outside_calls.tsv) and the StarPhase-ambiguous
+// genes (<prefix>.pharmcat.starphase_ambiguous.tsv).
 // The BAM / VCF contig names must be chr## (GRCh38 UCSC style), as the preprocessed VCF is.
 process PHARMCAT {
     tag "$meta.id"
@@ -26,7 +34,7 @@ process PHARMCAT {
 
     // Official PharmGKB image: PharmCAT 3.4.0 jar, preprocessor, bcftools / samtools 1.24, the
     // GRCh38 reference FASTA and the PharmCAT positions VCF. Docker Hub digest (linux/amd64)
-    // sha256:5f742b225204dcfb63d1b8ba4ddd4b8e41d266ca692f2b027582ba31992b8a71
+    // sha256:5f742b225204dcfb63d1b8ba4ddd4b8e41d266ca692f2b027582ba31992b8a71 (checked 2026-12-09)
     container 'docker.io/pgkb/pharmcat:3.4.0'
 
     input:
@@ -39,7 +47,8 @@ process PHARMCAT {
     tuple val(meta), path("*.pharmcat.phenotype.json"), emit: phenotype_json
     tuple val(meta), path("*.pharmcat.match.json")    , emit: match_json
     tuple val(meta), path("*.pharmcat.outside_calls.tsv"), emit: outside_calls
-    tuple val("${task.process}"), val('pharmcat'), eval("pharmcat -V 2>&1 | grep -oE '[0-9]+\\.[0-9]+\\.[0-9]+' | head -n 1"), emit: versions_pharmcat, topic: versions
+    tuple val(meta), path("*.pharmcat.starphase_ambiguous.tsv"), emit: starphase_ambiguous
+    tuple val("${task.process}"), val('pharmcat'), eval("pharmcat -version 2>&1 | grep -oE '[0-9]+\\.[0-9]+\\.[0-9]+' | head -n 1"), emit: versions_pharmcat, topic: versions
 
     when:
     task.ext.when == null || task.ext.when
@@ -60,22 +69,28 @@ process PHARMCAT {
     # 2. drop records whose region has mean depth < ${min_coverage} in the haplotagged BAM
     bcftools index --tbi preprocessed/${prefix}.preprocessed.vcf.bgz
     bcftools query --format '%CHROM\\t%POS0\\t%END\\n' preprocessed/${prefix}.preprocessed.vcf.bgz > targeted.bed
+    # one 1/0 flag per record, in record order
     samtools bedcov -j targeted.bed ${bam} \\
-        | awk -v min=${min_coverage} 'BEGIN { OFS = "\\t" } { len = \$3 - \$2; if (len > 0 && \$4 / len >= min) print \$1, \$2, \$3 }' \\
-        > sufficient_depth.bed
-    if [ ! -s sufficient_depth.bed ]; then
+        | awk -v min=${min_coverage} '{ len = \$3 - \$2; print (len > 0 && \$4 / len >= min) ? 1 : 0 }' \\
+        > depth_flags.txt
+    if [ "\$(wc -l < depth_flags.txt)" -ne "\$(wc -l < targeted.bed)" ]; then
+        echo "PharmCAT: samtools bedcov returned \$(wc -l < depth_flags.txt) lines for \$(wc -l < targeted.bed) records" >&2
+        exit 1
+    fi
+    if ! grep -qx 1 depth_flags.txt; then
         echo "PharmCAT: no PharmCAT position has mean depth >= ${min_coverage} in ${bam}" >&2
         exit 1
     fi
-    bcftools view \\
-        --regions-file sufficient_depth.bed \\
-        --output-type v \\
-        --output ${prefix}.pharmcat.filtered.vcf \\
-        preprocessed/${prefix}.preprocessed.vcf.bgz
+    bcftools view preprocessed/${prefix}.preprocessed.vcf.bgz \\
+        | awk 'NR == FNR { keep[NR] = \$1; next } /^#/ { print; next } { n++; if (keep[n] == 1) print }' depth_flags.txt - \\
+        > ${prefix}.pharmcat.filtered.vcf
 
     # 3. outside calls PharmCAT can use
     awk -F '\\t' 'BEGIN { OFS = "\\t" } /^#/ { print; next } NF >= 2 && \$2 !~ /NO_MATCH|NO_READS|Multiple|Unknown/ { print }' \\
         ${outside_tsv} > ${prefix}.pharmcat.outside_calls.tsv
+    # genes StarPhase found ambiguous: not passed, listed for the reviewer
+    awk -F '\\t' 'BEGIN { OFS = "\\t" } /^#/ { print; next } NF >= 2 && \$2 ~ /Multiple|Unknown/ { print }' \\
+        ${outside_tsv} > ${prefix}.pharmcat.starphase_ambiguous.tsv
     po_arg=''
     if grep -qv '^#' ${prefix}.pharmcat.outside_calls.tsv; then
         po_arg='-po ${prefix}.pharmcat.outside_calls.tsv'
@@ -99,5 +114,6 @@ process PHARMCAT {
     echo '{}' > ${prefix}.pharmcat.phenotype.json
     echo '{}' > ${prefix}.pharmcat.match.json
     printf '#gene\\tdiplotype\\n' > ${prefix}.pharmcat.outside_calls.tsv
+    printf '#gene\\tdiplotype\\n' > ${prefix}.pharmcat.starphase_ambiguous.tsv
     """
 }
