@@ -135,7 +135,11 @@ file is staged there.
 Without `--trgt_catalog`, or when the file does not exist (the run warns), TRGT uses the 82
 STRchive v2.29.1 disease loci shipped in `assets/repeats/`. The disease-locus table works with
 both: loci are matched by TRID, older STRchive ID or coordinates, and the STRchive v2.29.1
-loci the genome-wide catalog lacks are reported as `not_in_catalog`. TRGT plots are drawn for
+loci the genome-wide catalog lacks are reported as `not_in_catalog` (or, when a different
+Adotto locus overlaps them, as `no_call` with `coordinate_match_unverified`: its boundaries and
+motifs are not the disease locus's, so it is not scored). Which catalog ran is in the
+`trgt_catalog` columns of `disease_loci.tsv` and in a `trgt_catalog` row of
+`pipeline_info/<sample>.optional_failures.tsv` (`not_run` when the shipped catalog was used). TRGT plots are drawn for
 the disease loci only. Resources: with the genome-wide catalog TRGT gets the WDL size (16
 CPUs, 32 GB on the `k8s` profile, doubled on the retry); with the shipped catalog 4 CPUs and
 16 GB.
@@ -164,7 +168,8 @@ Paraphase, MitorSaw, pb-StarPhase, Kivvi (`kiv2`, `d4z4`), the TRGT dropout chec
 plots are optional: a failed task is retried once with more resources, then ignored, so the
 run still finishes with the SNV, SV and TRGT results. Each sample gets
 `<outdir>/pipeline_info/<sample>.optional_failures.tsv` with `ok`, `failed` or `not_run` per
-step (and one row per Paraphase region that failed); see docs/output.md.
+step (and one row per Paraphase region that failed); see docs/output.md. A Kivvi result from
+a sample under 25x mean depth (30x for D4Z4) keeps `ok` with a `low_coverage` detail.
 
 ### Repeats table and phasing
 

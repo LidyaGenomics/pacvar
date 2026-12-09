@@ -11,6 +11,8 @@ include { softwareVersionsToYAML } from '../subworkflows/nf-core/utils_nfcore_pi
 include { methodsDescriptionText } from '../subworkflows/local/utils_nfcore_pacvar_pipeline'
 include { optionalStepStatus     } from '../subworkflows/local/utils_nfcore_pacvar_pipeline'
 include { optionalStepNotRun     } from '../subworkflows/local/utils_nfcore_pacvar_pipeline'
+include { mosdepthMeanCoverage   } from '../subworkflows/local/utils_nfcore_pacvar_pipeline'
+include { kivviCoverageNote      } from '../subworkflows/local/utils_nfcore_pacvar_pipeline'
 
 /*
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -248,12 +250,17 @@ workflow PACVAR {
     // v2.29.1 disease catalog is used, with a warning. meta.genome_wide sizes TRGT_GENOTYPE.
     def shipped_trgt_catalog = file("${projectDir}/assets/repeats/STRchive-disease-loci.v2.29.1.hg38.TRGT.bed", checkIfExists: true)
     def trgt_catalog_file = shipped_trgt_catalog
+    // why the shipped catalog was used: a trgt_catalog not_run row in optional_failures.tsv
+    def trgt_catalog_fallback = "no --trgt_catalog: used the shipped 82-locus STRchive v2.29.1 disease catalog"
     if (params.trgt_catalog) {
         def given_catalog = file(params.trgt_catalog)
         if (given_catalog.exists()) {
             trgt_catalog_file = given_catalog
         }
-        else if (!params.skip_trgt || params.workflow == 'repeat') {
+        else {
+            trgt_catalog_fallback = "genome-wide catalog ${params.trgt_catalog} not found: used the shipped 82-locus STRchive v2.29.1 disease catalog".toString()
+        }
+        if (!given_catalog.exists() && (!params.skip_trgt || params.workflow == 'repeat')) {
             log.warn("TRGT catalog ${params.trgt_catalog} not found: using the shipped 82-locus STRchive disease catalog instead (assets/repeats/fetch_trgt_catalog.sh stages the genome-wide one, see docs/usage.md).")
         }
     }
@@ -383,9 +390,12 @@ workflow PACVAR {
             ch_kivvi_vcf = BCFTOOLS_SORT_KIVVI.out.vcf
                 .join(BCFTOOLS_SORT_KIVVI.out.index)
                 .map { meta, vcf, tbi -> [meta - meta.subMap('kivvi_target'), meta.kivvi_target, vcf, tbi] }
+            // a result below the coverage Kivvi needs (25x KIV2, 30x D4Z4) keeps status ok
+            // with a low_coverage note in the detail
+            ch_mean_cov = MOSDEPTH.out.summary_txt.map { meta, summary -> [meta, mosdepthMeanCoverage(summary)] }
             ch_optional_status = ch_optional_status
-                .mix(optionalStepStatus(ch_samples, ch_kivvi_vcf.filter { row -> row[1] == 'kiv2' }, 'kivvi_kiv2'))
-                .mix(optionalStepStatus(ch_samples, ch_kivvi_vcf.filter { row -> row[1] == 'd4z4' }, 'kivvi_d4z4'))
+                .mix(kivviCoverageNote(optionalStepStatus(ch_samples, ch_kivvi_vcf.filter { row -> row[1] == 'kiv2' }, 'kivvi_kiv2'), ch_mean_cov, 25))
+                .mix(kivviCoverageNote(optionalStepStatus(ch_samples, ch_kivvi_vcf.filter { row -> row[1] == 'd4z4' }, 'kivvi_d4z4'), ch_mean_cov, 30))
         }
         else {
             ch_optional_status = ch_optional_status
@@ -548,6 +558,12 @@ workflow PACVAR {
                 trgt_thresholds_file,
                 params.trgt_min_support_reads)
             ch_optional_status = ch_optional_status.mix(REPEAT_CHARACTERIZATION.out.optional_status)
+            // which TRGT catalog ran (also in the trgt_catalog columns of disease_loci.tsv):
+            // ok = the genome-wide --trgt_catalog, not_run = the shipped disease catalog
+            ch_optional_status = ch_optional_status.mix(
+                trgt_catalog_file != shipped_trgt_catalog
+                    ? ch_samples.map { meta -> [meta, 'trgt_catalog', 'ok', "genome-wide catalog ${trgt_catalog_file.name}".toString()] }
+                    : optionalStepNotRun(ch_samples, 'trgt_catalog', trgt_catalog_fallback))
         }
         else {
             ch_optional_status = ch_optional_status

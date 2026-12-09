@@ -215,6 +215,31 @@ def optionalStepNotRun(samples, step, reason) {
 }
 
 //
+// Lidya: mean whole-genome depth from a mosdepth summary (the `total` row), null when absent.
+//
+def mosdepthMeanCoverage(summary) {
+    def total = summary.text.readLines().find { line -> line.startsWith('total\t') }
+    def cols = total ? total.tokenize('\t') : []
+    return cols.size() > 3 && cols[3].isNumber() ? cols[3].toDouble() : null
+}
+
+//
+// Lidya: Kivvi needs 25-30x WGS (30x for D4Z4) but may still write a copy number below
+// that. An ok status row gets a low-coverage note in its detail when the sample's mean
+// depth (mosdepthMeanCoverage) is under min_cov.
+// status: [meta, step, status, detail]; mean_cov: [meta, mean depth or null].
+//
+def kivviCoverageNote(status, mean_cov, min_cov) {
+    return status
+        .join(mean_cov)
+        .map { meta, step, step_status, detail, cov ->
+            step_status == 'ok' && cov != null && cov < min_cov
+                ? [meta, step, step_status, "low_coverage: mean depth ${String.format('%.1f', cov)}x is under the ${min_cov}x Kivvi needs; treat the copy number as low confidence".toString()]
+                : [meta, step, step_status, detail]
+        }
+}
+
+//
 // Check and validate pipeline parameters
 //
 def validateInputParameters() {

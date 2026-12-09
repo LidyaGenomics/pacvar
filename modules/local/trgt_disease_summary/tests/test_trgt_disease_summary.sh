@@ -24,14 +24,14 @@ check() { # trid column expected [table]
 
 # 1. Template must stay free of characters the Nextflow template engine would interpret.
 if grep -n '\\' "$SCRIPT"; then echo "FAIL: backslash in template"; fail=1; fi
-if grep -n '\$' "$SCRIPT" | grep -v '"\${vcf}", "\${thresholds}", "\${prefix}", "\${meta.id}", "\${min_support}", "\${dropouts}", "\${karyotype}", "\${catalog}"' | grep -v 'write_versions("\${task.process}")'; then
+if grep -n '\$' "$SCRIPT" | grep -v '"\${vcf}", "\${thresholds}", "\${prefix}", "\${meta.id}", "\${min_support}", "\${dropouts}", "\${karyotype}", "\${catalog}", "\${meta2.id}", "\${meta2.genome_wide}"' | grep -v 'write_versions("\${task.process}")'; then
     echo "FAIL: dollar sign outside the placeholder line"; fail=1
 fi
 
 # 2. Run as Nextflow would (placeholders filled in, no argv).
 sed -e "s#\${vcf}#$HERE/tiny.trgt.vcf#" -e "s#\${thresholds}#$TSV#" -e "s#\${prefix}#$OUT/S1#" \
     -e "s#\${meta.id}#S1#" -e "s#\${min_support}#2#" \
-    -e "s#\${dropouts}#$HERE/tiny.trgt.dropouts.txt#" -e "s#\${karyotype}#XX#" -e "s#\${catalog}##" -e "s#\${task.process}#TRGT_DISEASE_SUMMARY#" "$SCRIPT" > "$OUT/rendered.py"
+    -e "s#\${dropouts}#$HERE/tiny.trgt.dropouts.txt#" -e "s#\${karyotype}#XX#" -e "s#\${catalog}##" -e "s#\${meta2.id}#shipped.bed#" -e "s#\${meta2.genome_wide}#false#" -e "s#\${task.process}#TRGT_DISEASE_SUMMARY#" "$SCRIPT" > "$OUT/rendered.py"
 (cd "$OUT" && python3 "$OUT/rendered.py")
 grep -q '^"TRGT_DISEASE_SUMMARY":' "$OUT/versions.yml" && echo "ok   versions.yml" || { echo "FAIL versions.yml"; fail=1; }
 
@@ -71,6 +71,8 @@ check SCA3_ATXN3 flags not_genotyped,possible_dropout
 check SCA3_ATXN3 dropout FullDropout
 check HD_HTT dropout ""
 check HD_HTT karyotype XX
+check HD_HTT trgt_catalog shipped.bed
+check HD_HTT trgt_catalog_genome_wide false
 # one allele with no reads must not hide behind the other (review case: 0/0, SD 20,0)
 check SCA7_ATXN7 allele1_status normal
 check SCA7_ATXN7 allele2_status no_call
@@ -112,8 +114,8 @@ else
 fi
 
 # 3. argv entry point gives the same table
-python3 "$SCRIPT" "$HERE/tiny.trgt.vcf" "$TSV" "$OUT/argv" S1 2 "$HERE/tiny.trgt.dropouts.txt" XX
-cmp "$OUT/S1.disease_loci.tsv" "$OUT/argv.disease_loci.tsv" && echo "ok   argv entry point"
+python3 "$SCRIPT" "$HERE/tiny.trgt.vcf" "$TSV" "$OUT/argv" S1 2 "$HERE/tiny.trgt.dropouts.txt" XX "" shipped.bed false
+if cmp "$OUT/S1.disease_loci.tsv" "$OUT/argv.disease_loci.tsv"; then echo "ok   argv entry point"; else echo "FAIL argv entry point"; fail=1; fi
 
 # 4. XR carrier flag only in XX samples
 python3 "$SCRIPT" "$HERE/tiny.trgt.vcf" "$TSV" "$OUT/xy" S1 2 "$HERE/tiny.trgt.dropouts.txt" XY
@@ -163,5 +165,38 @@ case ",$cat_ids," in
     *,pre-MIR7-2_CHNG3,*) echo "ok   catalog plot ids use catalog TRIDs" ;;
     *) echo "FAIL catalog plot ids: $cat_ids"; fail=1 ;;
 esac
+
+# 7. review case: a disease locus matched only by coordinates to a generic Adotto locus with
+#    other boundaries and without the pathogenic motif (HD_HTT, CAG, pathogenic 36-250 vs an
+#    Adotto CCG locus 300 bp wide, AL 300,330) must not get a status from length / motif_len.
+#    Same boundaries but no pathogenic motif in MOTIFS: also no_call. Same boundaries and
+#    the pathogenic motif: scored from MC.
+printf 'chr4\t3074800\t3075100\tID=chr4_3074800_3075100_CCG;MOTIFS=CCG;STRUC=(CCG)n\n' > "$OUT/hd.bed"
+{
+    printf '##fileformat=VCFv4.2\n'
+    printf '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n'
+    printf 'chr4\t3074801\t.\tN\t.\t.\t.\tTRID=chr4_3074800_3075100_CCG;END=3075100;MOTIFS=CCG;STRUC=(CCG)n\tGT:AL:ALLR:SD:MC:MS:AP:AM\t1/2:300,330:.:12,11:100,110:.:.:.\n'
+} > "$OUT/hd.vcf"
+python3 "$SCRIPT" "$OUT/hd.vcf" "$TSV" "$OUT/hd" S1 2 "[]" XX "$OUT/hd.bed" adotto_test.bed.gz true
+T="$OUT/hd.disease_loci.tsv"
+check HD_HTT status no_call "$T"
+check HD_HTT allele1_status no_call "$T"
+check HD_HTT allele2_status no_call "$T"
+check HD_HTT flags coordinate_match_unverified,count_from_length,dropout_check_unavailable,matched_by_coordinates,pathogenic_motif_not_in_catalog "$T"
+check HD_HTT trgt_catalog adotto_test.bed.gz "$T"
+check HD_HTT trgt_catalog_genome_wide true "$T"
+check FXS_FMR1 trgt_catalog adotto_test.bed.gz "$T"
+# coordinate match with other boundaries but the pathogenic motif present: still no_call
+printf 'chr4\t3074800\t3075100\tID=chr4_3074800_3075100_CAG;MOTIFS=CAG;STRUC=(CAG)n\n' > "$OUT/hd2.bed"
+sed 's/_CCG/_CAG/g; s/MOTIFS=CCG/MOTIFS=CAG/; s/(CCG)n/(CAG)n/' "$OUT/hd.vcf" > "$OUT/hd2.vcf"
+python3 "$SCRIPT" "$OUT/hd2.vcf" "$TSV" "$OUT/hd2" S1 2 "[]" XX "$OUT/hd2.bed" adotto_test.bed.gz true
+check HD_HTT status no_call "$OUT/hd2.disease_loci.tsv"
+check HD_HTT flags coordinate_match_unverified,dropout_check_unavailable,matched_by_coordinates "$OUT/hd2.disease_loci.tsv"
+# ID match (same boundaries) whose MOTIFS lack the pathogenic motif (STRchive v2.4.4 list)
+printf 'chr4\t3074876\t3074969\tID=HD_HTT;MOTIFS=CCG;STRUC=<TR>\n' > "$OUT/hd3.bed"
+sed 's/chr4_3074800_3075100_CCG/HD_HTT/; s/END=3075100/END=3074969/; s/3074801/3074877/' "$OUT/hd.vcf" > "$OUT/hd3.vcf"
+python3 "$SCRIPT" "$OUT/hd3.vcf" "$TSV" "$OUT/hd3" S1 2 "[]" XX "$OUT/hd3.bed" adotto_test.bed.gz true
+check HD_HTT status no_call "$OUT/hd3.disease_loci.tsv"
+check HD_HTT flags count_from_length,dropout_check_unavailable,pathogenic_motif_not_in_catalog "$OUT/hd3.disease_loci.tsv"
 
 [ "$fail" -eq 0 ] && echo "PASS" || { echo "FAILED"; exit 1; }

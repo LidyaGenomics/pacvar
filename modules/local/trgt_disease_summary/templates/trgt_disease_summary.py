@@ -13,7 +13,11 @@
 #   2. else it equals an older STRchive ID of the same locus (PREVIOUS_IDS, flag
 #      matched_by_previous_id),
 #   3. else the catalog locus on the same chromosome that overlaps the disease locus most,
-#      if it covers at least half of it (flag matched_by_coordinates).
+#      if it covers at least half of it (flag matched_by_coordinates). Such a locus (for
+#      example a generic Adotto locus at one of the nine STRchive loci added after v2.4.4)
+#      can have other boundaries and other motifs than the disease locus, so its alleles are
+#      only scored when both boundaries are within COORD_TOLERANCE_BP of the disease locus;
+#      otherwise the status is no_call with the flag coordinate_match_unverified.
 # A disease locus with no catalog match gets status not_in_catalog: TRGT was never asked
 # to genotype it, which is different from a no_call. Without a catalog the VCF records are
 # used as the catalog (no not_in_catalog then: a missing locus is not_genotyped).
@@ -23,8 +27,16 @@
 #
 # Repeat counts are copies of the pathogenic motif taken from FORMAT/MC, because the
 # STRchive ranges are in repeat units of the pathogenic motif, not in bp. Motifs match when
-# one is a rotation of the other, with N as a wildcard. If no catalog motif matches, the
-# count falls back to allele length / motif length and the row is flagged.
+# one is a rotation of the other, with N as a wildcard. If the catalog locus has no
+# pathogenic motif in MOTIFS (a generic Adotto locus, or a STRchive v2.4.4 motif list that
+# lacks the v2.29.1 pathogenic motif) the status is no_call with the flag
+# pathogenic_motif_not_in_catalog: a count from the total length is not the pathogenic-motif
+# count the ranges are written in. The allele length / motif length estimate is still shown
+# as repeat_count (flag count_from_length). When the motif is in MOTIFS but an allele has no
+# MC value, the same estimate is used and the status is kept, with count_from_length.
+#
+# The last two columns name the TRGT catalog (file name) and whether it is genome-wide, so a
+# reader can tell not_in_catalog rows that come from the catalog choice.
 #
 # A dropped allele must never look normal (a large expansion that no read spans leaves only
 # the normal allele in the VCF). So the locus status is no_call when:
@@ -69,6 +81,8 @@ PREVIOUS_IDS = {
 
 # share of the disease locus a catalog locus must cover for a coordinate match
 MIN_COORD_OVERLAP = 0.5
+# a coordinate match is scored only when both boundaries are this close (bp)
+COORD_TOLERANCE_BP = 10
 
 STATUS_RANK = {"no_call": 0, "normal": 1, "intermediate": 2, "premutation": 3, "full_mutation": 4}
 
@@ -78,7 +92,7 @@ OUT_COLUMNS = [
     "allele1_length_bp", "allele1_repeat_count", "allele1_support_reads", "allele1_status",
     "allele2_length_bp", "allele2_repeat_count", "allele2_support_reads", "allele2_status",
     "normal_range", "intermediate_range", "premutation_range", "pathogenic_range",
-    "status", "flags", "dropout", "threshold_source",
+    "status", "flags", "dropout", "threshold_source", "trgt_catalog", "trgt_catalog_genome_wide",
 ]
 
 # FullDropout is no_call whatever the genotype; the haplotype-level types only when the
@@ -169,8 +183,9 @@ def read_catalog(path):
 
 
 def match_catalog(loci, entries):
-    """Per thresholds TRID: (catalog TRID, how) with how in id / previous_id / coordinates,
-    or (None, '') when the catalog has no such locus."""
+    """Per thresholds TRID: (catalog TRID, how, boundaries_agree) with how in id /
+    previous_id / coordinates, or (None, '', False) when the catalog has no such locus.
+    boundaries_agree: both catalog boundaries within COORD_TOLERANCE_BP of the locus."""
     by_id = {}
     for entry in entries:
         by_id.setdefault(entry[3], entry)
@@ -183,11 +198,11 @@ def match_catalog(loci, entries):
     for locus in loci:
         trid = locus["trid"]
         if trid in by_id:
-            matches[trid] = (trid, "id")
+            matches[trid] = (trid, "id", True)
             continue
         old = [o for o in PREVIOUS_IDS.get(trid, []) if o in by_id]
         if old:
-            matches[trid] = (old[0], "previous_id")
+            matches[trid] = (old[0], "previous_id", True)
             continue
         start = locus["start_hg38_bed0"]
         end = locus["end_hg38"]
@@ -197,12 +212,14 @@ def match_catalog(loci, entries):
             for chrom, c_start, c_end, c_trid in by_chrom.get(locus.get("chrom", ""), []):
                 overlap = min(end, c_end) - max(start, c_start)
                 if overlap > best_overlap:
-                    best = c_trid
+                    best = (c_trid, c_start, c_end)
                     best_overlap = overlap
             if best is not None and best_overlap >= MIN_COORD_OVERLAP * (end - start):
-                matches[trid] = (best, "coordinates")
+                agree = (abs(best[1] - start) <= COORD_TOLERANCE_BP
+                         and abs(best[2] - end) <= COORD_TOLERANCE_BP)
+                matches[trid] = (best[0], "coordinates", agree)
                 continue
-        matches[trid] = (None, "")
+        matches[trid] = (None, "", False)
     return matches
 
 
@@ -381,17 +398,22 @@ def locus_fields(locus, sample_name, karyotype, ref_motif):
     return row
 
 
-def not_in_catalog_row(locus, sample_name, karyotype, ref_motif):
+def not_in_catalog_row(locus, sample_name, karyotype, ref_motif, catalog_info):
     row = locus_fields(locus, sample_name, karyotype, ref_motif)
+    row.update(catalog_info)
     row["status"] = "not_in_catalog"
     row["flags"] = "not_in_catalog"
     return row
 
 
 def summarise(vcf_path, thresholds_path, prefix, sample_name, min_support,
-              dropouts_path="", karyotype="", catalog_path=""):
+              dropouts_path="", karyotype="", catalog_path="", catalog_name="", genome_wide=""):
     loci = read_thresholds(thresholds_path)
     with_catalog = bool(catalog_path) and catalog_path not in ("-", "NO_FILE", "[]")
+    catalog_info = {
+        "trgt_catalog": catalog_name or (catalog_path.split("/")[-1] if with_catalog else ""),
+        "trgt_catalog_genome_wide": genome_wide,
+    }
     if with_catalog:
         matches = match_catalog(loci, read_catalog(catalog_path))
         keep = set(m[0] for m in matches.values() if m[0] is not None)
@@ -412,10 +434,10 @@ def summarise(vcf_path, thresholds_path, prefix, sample_name, min_support,
         ref_motif = locus.get("reference_motif", "")
         if patho and ref_motif and not all(motif_match(ref_motif, p) for p in patho):
             flags.add("motif_dependent_review")
-        catalog_trid, how = matches.get(locus["trid"], (None, ""))
+        catalog_trid, how, boundaries_agree = matches.get(locus["trid"], (None, "", False))
         if with_catalog and catalog_trid is None:
             # TRGT was never asked to genotype this locus: not a no_call
-            rows.append(not_in_catalog_row(locus, sample_name, karyotype, ref_motif))
+            rows.append(not_in_catalog_row(locus, sample_name, karyotype, ref_motif, catalog_info))
             continue
         rec = by_trid.get(catalog_trid) if catalog_trid is not None else None
         genotype = ""
@@ -426,6 +448,16 @@ def summarise(vcf_path, thresholds_path, prefix, sample_name, min_support,
             flags.add("matched_by_previous_id")
         elif how == "coordinates":
             flags.add("matched_by_coordinates")
+        # the status needs the pathogenic-motif count (MC) of a locus with the disease
+        # locus boundaries; anything else is not scored (see the header)
+        unscored = False
+        if how == "coordinates" and not boundaries_agree:
+            flags.add("coordinate_match_unverified")
+            unscored = True
+        if rec is not None and patho and not any(
+                motif_match(p, m) for p in patho for m in rec["motifs"]):
+            flags.add("pathogenic_motif_not_in_catalog")
+            unscored = True
         if rec is None:
             flags.add("not_genotyped")
         else:
@@ -438,7 +470,7 @@ def summarise(vcf_path, thresholds_path, prefix, sample_name, min_support,
         for length, count, support, from_length in alleles:
             if from_length:
                 flags.add("count_from_length")
-            allele_status = classify(count, locus, flags)
+            allele_status = "no_call" if unscored else classify(count, locus, flags)
             if support is None or support < min_support:
                 # applied per allele: one allele with no reads must not hide behind the other
                 flags.add("low_support")
@@ -464,7 +496,7 @@ def summarise(vcf_path, thresholds_path, prefix, sample_name, min_support,
         if dropout_no_call:
             flags.add("possible_dropout")
         if (not alleles or "range_not_defined" in flags or "no_call" in statuses
-                or "partial_genotype" in flags or dropout_no_call):
+                or "partial_genotype" in flags or dropout_no_call or unscored):
             status = "no_call"
         else:
             status = max(statuses, key=lambda s: STATUS_RANK[s])
@@ -480,6 +512,7 @@ def summarise(vcf_path, thresholds_path, prefix, sample_name, min_support,
             return "" if v is None else str(v)
 
         row = locus_fields(locus, sample_name, karyotype, ref_motif)
+        row.update(catalog_info)
         row.update({
             "genotype": genotype,
             "allele1_length_bp": allele_field(0, 0),
@@ -514,13 +547,17 @@ def write_versions(process):
 def main(argv):
     if len(argv) < 4:
         sys.stderr.write("usage: trgt_disease_summary.py <vcf> <thresholds.tsv> <prefix> <sample>"
-                         " [min_support] [dropouts.tsv] [karyotype] [catalog.bed]" + NL)
+                         " [min_support] [dropouts.tsv] [karyotype] [catalog.bed]"
+                         " [catalog_name] [genome_wide true|false]" + NL)
         return 2
     min_support = int(argv[4]) if len(argv) > 4 and argv[4] else 2
     dropouts_path = argv[5] if len(argv) > 5 else ""
     karyotype = argv[6] if len(argv) > 6 else ""
     catalog_path = argv[7] if len(argv) > 7 else ""
-    summarise(argv[0], argv[1], argv[2], argv[3], min_support, dropouts_path, karyotype, catalog_path)
+    catalog_name = argv[8] if len(argv) > 8 else ""
+    genome_wide = argv[9] if len(argv) > 9 else ""
+    summarise(argv[0], argv[1], argv[2], argv[3], min_support, dropouts_path, karyotype,
+              catalog_path, catalog_name, genome_wide)
     return 0
 
 
@@ -528,4 +565,4 @@ if __name__ == "__main__":
     if len(sys.argv) > 1:
         sys.exit(main(sys.argv[1:]))
     write_versions("${task.process}")
-    sys.exit(main(["${vcf}", "${thresholds}", "${prefix}", "${meta.id}", "${min_support}", "${dropouts}", "${karyotype}", "${catalog}"]))
+    sys.exit(main(["${vcf}", "${thresholds}", "${prefix}", "${meta.id}", "${min_support}", "${dropouts}", "${karyotype}", "${catalog}", "${meta2.id}", "${meta2.genome_wide}"]))
