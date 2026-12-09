@@ -31,16 +31,16 @@ run() { # out_dir adotto
 run "$OUT/a" "$OUT/adotto.bed.gz" && ok "build" || { bad "build: $(cat "$OUT/a/log")"; }
 B="$OUT/a/t.nofail.hg38.bed.gz"
 n=$(gzip -dc "$B" | wc -l | tr -d ' ')
-[ "$n" = "84" ] && ok "84 loci (82 STRchive + 2 Adotto kept)" || bad "loci $n"
-gzip -dc "$B" | grep -q 'chr4_3074800_3074900_CAG' && bad "overlapping Adotto locus kept" || ok "overlapping Adotto locus replaced"
+[ "$n" = "85" ] && ok "85 loci (82 STRchive + 3 Adotto, overlapping one kept)" || bad "loci $n"
+gzip -dc "$B" | grep -q 'chr4_3074800_3074900_CAG' && ok "overlapping Adotto locus kept (PacBio recipe)" || bad "overlapping Adotto locus dropped"
 gzip -dc "$B" | grep -q 'chr4_3074969_3075000_CCG' && ok "book-ended Adotto locus kept" || bad "book-ended locus dropped"
-grep -q $'chr4\t3074800\t3074900\tchr4_3074800_3074900_CAG\tHD_HTT' "$OUT/a/t.hg38.replaced_adotto_loci.tsv" && ok "replaced list" || bad "replaced list"
+grep -q $'chr4\t3074800\t3074900\tchr4_3074800_3074900_CAG\tHD_HTT' "$OUT/a/t.hg38.overlapping_adotto_loci.tsv" && ok "overlap list" || bad "overlap list"
 [ "$(gzip -dc "$B" | grep -c INCLUDE_FAIL_READS || true)" = "0" ] && ok "nofail has no tag" || bad "nofail tag"
 tagged=$(gzip -dc "$OUT/a/t.hg38.bed.gz" | grep INCLUDE_FAIL_READS | awk -F'\t' '{split($4,a,";"); print a[1]}' | sed 's/^ID=//' | sort | tr '\n' ,)
 [ "$tagged" = "CANVAS_RFC1,FRDA_FXN,SCA27B_FGF14," ] && ok "three fail-reads loci tagged" || bad "tagged $tagged"
 order=$(gzip -dc "$B" | cut -f1 | uniq | tr '\n' ' ')
 case "$order" in "chr1 chr2 chr3 chr4 chr5 "*"chr9 chr10 "*"chrX ") ok "natural chromosome order" ;; *) bad "order $order" ;; esac
-python3 -c 'import json,sys; c=json.load(open(sys.argv[1]))["counts"]; sys.exit(0 if c["catalog_loci"]==84 and c["adotto_loci_replaced"]==1 and c["thresholds_loci_in_catalog_by_id_same_coordinates"]==82 else 1)' \
+python3 -c 'import json,sys; c=json.load(open(sys.argv[1]))["counts"]; sys.exit(0 if c["catalog_loci"]==85 and c["adotto_loci_overlapping_strchive"]==1 and c["thresholds_loci_in_catalog_by_id_same_coordinates"]==82 else 1)' \
     "$OUT/a/t.hg38.manifest.json" && ok "manifest counts" || bad "manifest counts"
 run "$OUT/b" "$OUT/adotto.bed.gz"
 cmp -s "$OUT/a/t.nofail.hg38.bed.gz" "$OUT/b/t.nofail.hg38.bed.gz" && cmp -s "$OUT/a/t.hg38.manifest.json" "$OUT/b/t.hg38.manifest.json" \

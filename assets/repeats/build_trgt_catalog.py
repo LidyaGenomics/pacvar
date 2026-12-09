@@ -11,14 +11,12 @@
 #
 # Recipe: PacBio's adotto_strchive_20250827 (README.md in the trgt/ folder of
 # hifi-wdl-resources-v4.0.0-GRCh38.tar) concatenates Adotto and STRchive v2.4.4, tags
-# CANVAS_RFC1, FRDA_FXN and SCA27B_FGF14 with ;INCLUDE_FAIL_READS and sorts. Two differences
-# here, both on purpose:
-#   1. STRchive v2.29.1 instead of v2.4.4, so every disease locus of the thresholds TSV is in
-#      the catalog under its current TRID and with its current boundaries and motifs.
-#   2. An Adotto locus that overlaps a STRchive locus is dropped (STRchive replaces it).
-#      PacBio keeps both, so TRGT genotypes the same repeat twice with two definitions;
-#      here a disease locus has one definition only. Dropped loci are listed in
-#      <name>.hg38.replaced_adotto_loci.tsv.
+# CANVAS_RFC1, FRDA_FXN and SCA27B_FGF14 with ;INCLUDE_FAIL_READS and sorts. Same recipe here
+# (owner decision 2026-12-09: follow PacBio exactly), with one difference: STRchive v2.29.1
+# instead of v2.4.4, so every disease locus of the thresholds TSV is in the catalog under its
+# current TRID and with its current boundaries and motifs. Like PacBio, Adotto loci that overlap
+# a STRchive locus are KEPT (TRGT genotypes those repeats under both IDs; the disease summary
+# reads the STRchive ID). They are listed, for the record, in <name>.hg38.overlapping_adotto_loci.tsv.
 # Sort order: chr1..chr22, chrX, chrY (the GRCh38 no-alt FASTA order bedtools sort -faidx
 # gives), then start, end, TRID. Same inputs give byte-identical BED content; the manifest
 # records the sha256 of the uncompressed BED as well, because bgzip output can differ
@@ -27,13 +25,13 @@
 # Outputs:
 #   <name>.hg38.bed.gz                     as PacBio distributes it (;INCLUDE_FAIL_READS kept)
 #   <name>.nofail.hg38.bed.gz              tag stripped, as the WDL runs TRGT: --trgt_catalog
-#   <name>.hg38.replaced_adotto_loci.tsv
+#   <name>.hg38.overlapping_adotto_loci.tsv
 #   <name>.hg38.manifest.json              inputs, versions, checksums, locus counts, checks
 #
 # Checks (any failure exits 1 and writes no output): 4 columns, integer start < end,
 # chromosome in chr1-22, chrX, chrY; ID, MOTIFS and STRUC present; motifs made of A, C, G, T,
 # N; every motif named in STRUC is in MOTIFS (TRGT docs/repeat_files.md); TRIDs unique; no two
-# loci overlap; every thresholds TRID present with the thresholds coordinates; the three
+# loci overlap within Adotto or within STRchive (Adotto/STRchive overlaps are expected, as in PacBio's file); every thresholds TRID present with the thresholds coordinates; the three
 # fail-reads loci present in STRchive.
 
 import argparse
@@ -175,21 +173,18 @@ def build(args):
         if locus["trid"] in FAIL_READS_IDS:
             locus["label"] = locus["label"] + FAIL_READS_TAG
 
-    # drop Adotto loci overlapping a STRchive locus
+    # record Adotto loci overlapping a STRchive locus; keep them, as PacBio does
     by_chrom = {}
     for locus in strchive:
         by_chrom.setdefault(locus["chrom"], []).append(locus)
-    kept = []
     replaced = []
     for locus in adotto:
         hits = [s for s in by_chrom.get(locus["chrom"], [])
                 if locus["start"] < s["end"] and s["start"] < locus["end"]]
         if hits:
             replaced.append((locus, sorted(h["trid"] for h in hits)))
-        else:
-            kept.append(locus)
 
-    merged = sorted(kept + strchive, key=sort_key)
+    merged = sorted(adotto + strchive, key=sort_key)
 
     # checks on the merged catalog
     seen = {}
@@ -200,10 +195,12 @@ def build(args):
         seen[locus["trid"]] = locus
     if dups:
         raise CatalogError("{} duplicate TRIDs, first: {}".format(len(dups), ",".join(sorted(set(dups))[:5])))
-    overlaps = overlapping_pairs(merged)
-    if overlaps:
-        a, b = overlaps[0]
-        raise CatalogError("{} overlapping locus pairs, first: {} and {}".format(len(overlaps), a["trid"], b["trid"]))
+    # overlaps are checked within each source; Adotto/STRchive overlaps are expected (PacBio recipe)
+    for source, loci in (("Adotto", adotto), ("STRchive", strchive)):
+        overlaps = overlapping_pairs(sorted(loci, key=sort_key))
+        if overlaps:
+            a, b = overlaps[0]
+            raise CatalogError("{} overlapping {} locus pairs, first: {} and {}".format(len(overlaps), source, a["trid"], b["trid"]))
     missing = []
     moved = []
     for row in thresholds:
@@ -236,8 +233,8 @@ def build(args):
             "uncompressed_sha256": plain_sha,
             "include_fail_reads_tag": not strip,
         }
-    with open(prefix + ".replaced_adotto_loci.tsv", "w") as out:
-        out.write("chrom\tstart\tend\tadotto_trid\treplaced_by\n")
+    with open(prefix + ".overlapping_adotto_loci.tsv", "w") as out:
+        out.write("chrom\tstart\tend\tadotto_trid\toverlaps_strchive\n")
         for locus, hits in sorted(replaced, key=lambda r: sort_key(r[0])):
             out.write("\t".join([locus["chrom"], str(locus["start"]), str(locus["end"]), locus["trid"], ",".join(hits)]) + "\n")
 
@@ -249,7 +246,7 @@ def build(args):
     manifest = {
         "catalog": args.name,
         "recipe": "PacBio adotto_strchive_20250827 (hifi-wdl-resources-v4.0.0 trgt/README.md) with STRchive v2.29.1; "
-                  "Adotto loci overlapping a STRchive locus replaced by it",
+                  "plain concatenation as PacBio (overlapping Adotto loci kept)",
         "inputs": {
             "adotto": {"file": args.adotto.split("/")[-1], "sha256": sha256_file(args.adotto),
                        "url": info.get("adotto_url", ""), "version": info.get("adotto_version", "")},
@@ -263,8 +260,8 @@ def build(args):
         "counts": {
             "adotto_loci": len(adotto),
             "strchive_loci": len(strchive),
-            "adotto_loci_replaced": len(replaced),
-            "strchive_loci_replacing_adotto": len(replaced_by),
+            "adotto_loci_overlapping_strchive": len(replaced),
+            "strchive_loci_overlapped_by_adotto": len(replaced_by),
             "catalog_loci": len(merged),
             "include_fail_reads_loci": tagged,
             "thresholds_loci": len(thresholds),
@@ -272,7 +269,7 @@ def build(args):
             "per_chromosome": dict((c, per_chrom.get(c, 0)) for c in CHROMS),
         },
         "checks": ["4 columns", "start < end", "chr1-22,chrX,chrY only", "ID/MOTIFS/STRUC present",
-                   "motifs A/C/G/T/N", "STRUC motifs in MOTIFS", "TRIDs unique", "no overlapping loci",
+                   "motifs A/C/G/T/N", "STRUC motifs in MOTIFS", "TRIDs unique", "no overlaps within Adotto or within STRchive",
                    "every thresholds TRID present with the thresholds coordinates"],
     }
     with open(prefix + ".manifest.json", "w") as out:
@@ -297,10 +294,10 @@ def main(argv):
         sys.stderr.write("catalog check failed: {}\n".format(err))
         return 1
     c = manifest["counts"]
-    print("ok   {} loci ({} Adotto, {} replaced by {} STRchive loci, {} STRchive); fail-reads tag: {}; "
+    print("ok   {} loci ({} Adotto, {} of them overlapping {} STRchive loci, {} STRchive); fail-reads tag: {}; "
           "{}/{} thresholds loci by ID with the same coordinates".format(
-              c["catalog_loci"], c["adotto_loci"], c["adotto_loci_replaced"],
-              c["strchive_loci_replacing_adotto"], c["strchive_loci"], ",".join(c["include_fail_reads_loci"]),
+              c["catalog_loci"], c["adotto_loci"], c["adotto_loci_overlapping_strchive"],
+              c["strchive_loci_overlapped_by_adotto"], c["strchive_loci"], ",".join(c["include_fail_reads_loci"]),
               c["thresholds_loci_in_catalog_by_id_same_coordinates"], c["thresholds_loci"]))
     return 0
 

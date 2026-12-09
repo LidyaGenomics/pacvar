@@ -11,12 +11,12 @@
 #   inputs/STRchive-disease-loci.hg38.TRGT.bed           STRchive v2.29.1, sha256 checked
 #   adotto_strchive_v2.29.1.hg38.bed.gz                  ;INCLUDE_FAIL_READS kept (as PacBio ships)
 #   adotto_strchive_v2.29.1.nofail.hg38.bed.gz           tag stripped: pass this as --trgt_catalog
-#   adotto_strchive_v2.29.1.hg38.replaced_adotto_loci.tsv  Adotto loci STRchive replaced
+#   adotto_strchive_v2.29.1.hg38.overlapping_adotto_loci.tsv  Adotto loci overlapping a STRchive locus (kept)
 #   adotto_strchive_v2.29.1.hg38.manifest.json           inputs, versions, checksums, counts
 #
-# Differences from PacBio's file (see build_trgt_catalog.py): STRchive v2.29.1 (82 loci)
-# instead of v2.4.4 (73), and an Adotto locus that overlaps a STRchive locus is dropped
-# instead of kept next to it. The three loci PacBio tags ;INCLUDE_FAIL_READS (CANVAS_RFC1,
+# Only difference from PacBio's file (see build_trgt_catalog.py): STRchive v2.29.1 (82 loci)
+# instead of v2.4.4 (73). Adotto loci that overlap a STRchive locus are kept, as PacBio does.
+# The three loci PacBio tags ;INCLUDE_FAIL_READS (CANVAS_RFC1,
 # FRDA_FXN, SCA27B_FGF14) are tagged the same way; the WDL strips the tag before the main
 # TRGT run (the fail-reads rescue is optional and pacvar does not run it), so the nofail file
 # is the one TRGT reads.

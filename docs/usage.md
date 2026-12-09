@@ -136,9 +136,11 @@ and STRchive v2.29.1 `data/catalogs/STRchive-disease-loci.hg38.TRGT.bed` at comm
 `723b51ae9ec013dc6cc29bdadea6821a49dd1cde02bea1e1ab74becbedef9077`, the same file as the shipped
 82-locus catalog). Then `build_trgt_catalog.py`:
 
-- drops each Adotto locus that overlaps a STRchive locus, so a disease locus has one definition
-  only (71 Adotto loci; listed in `adotto_strchive_v2.29.1.hg38.replaced_adotto_loci.tsv`).
-  PacBio keeps both; this is the one deliberate difference from their recipe;
+- concatenates Adotto and STRchive exactly as PacBio does: an Adotto locus that overlaps a
+  STRchive locus is kept, so TRGT genotypes that repeat under both IDs and the disease summary
+  reads the STRchive ID (71 Adotto loci; listed for the record in
+  `adotto_strchive_v2.29.1.hg38.overlapping_adotto_loci.tsv`). The only difference from
+  PacBio's file is STRchive v2.29.1 instead of v2.4.4;
 - tags CANVAS_RFC1, FRDA_FXN and SCA27B_FGF14 with `;INCLUDE_FAIL_READS` as PacBio does
   (`adotto_strchive_v2.29.1.hg38.bed.gz`) and writes the copy without the tag
   (`adotto_strchive_v2.29.1.nofail.hg38.bed.gz`). The WDL strips the tag before the main TRGT
@@ -147,18 +149,18 @@ and STRchive v2.29.1 `data/catalogs/STRchive-disease-loci.hg38.TRGT.bed` at comm
 - sorts chr1..chr22, chrX, chrY (the GRCh38 no-alt FASTA order), then start, end, TRID, and
   bgzips. The same inputs give the same file;
 - checks every line (4 columns, start < end, chr1-22/X/Y only, `ID`, `MOTIFS`, `STRUC` present,
-  motifs of A/C/G/T/N, every `STRUC` motif listed in `MOTIFS`), unique TRIDs, no overlapping
-  loci, and that every TRID of `assets/repeats/disease_loci_thresholds.hg38.tsv` is in the
+  motifs of A/C/G/T/N, every `STRUC` motif listed in `MOTIFS`), unique TRIDs, no overlaps
+  within Adotto or within STRchive, and that every TRID of `assets/repeats/disease_loci_thresholds.hg38.tsv` is in the
   catalog with the thresholds coordinates. Any failure stops the build without output;
 - writes `adotto_strchive_v2.29.1.hg38.manifest.json`: input URLs, versions and sha256, tool
   versions, output sha256 (also of the uncompressed BED, which does not depend on the bgzip
   build) and locus counts.
 
-Result of the build on 2026-12-09 (htslib 1.22.1 bgzip): 937,133 loci (937,122 Adotto, 71
-replaced, 82 STRchive), all 82 disease loci by ID with the thresholds coordinates;
-`adotto_strchive_v2.29.1.nofail.hg38.bed.gz` sha256
-`59244815e0d85424720078a279e8f1fe913035a3725a582c61c6cf7a35086618`, uncompressed BED sha256
-`d3fb2dbe262b043560f7ee815248ddd3660b5829564251d3f450539c184ddb92`.
+Result of the build on 2026-12-09 (htslib 1.22.1 bgzip): 937,204 loci (937,122 Adotto, 71 of
+them overlapping a STRchive locus, 82 STRchive), all 82 disease loci by ID with the thresholds
+coordinates; `adotto_strchive_v2.29.1.nofail.hg38.bed.gz` sha256
+`042da9dca06766416198178c4beda183a54dea396985dbb67287abcdfb0a7085`, uncompressed BED sha256
+`f78172138e8b92470ad7119bd547b8512e109712af9e13c2d66ff165f40a1f1e`.
 `trgt validate --genome <GRCh38 FASTA> --repeats <catalog>` (TRGT 5.x) checks the catalog
 against the FASTA used for genotyping; run it once after staging (it was not run locally).
 
@@ -173,7 +175,7 @@ tagged copy for the record:
     adotto_strchive_v2.29.1.nofail.hg38.bed.gz      <- --trgt_catalog
     adotto_strchive_v2.29.1.hg38.bed.gz
     adotto_strchive_v2.29.1.hg38.manifest.json
-    adotto_strchive_v2.29.1.hg38.replaced_adotto_loci.tsv
+    adotto_strchive_v2.29.1.hg38.overlapping_adotto_loci.tsv
 ```
 
 Copy them with whatever already writes to that volume (it is read-only in task pods), then
