@@ -9,6 +9,8 @@ include { paramsSummaryMap       } from 'plugin/nf-schema'
 include { paramsSummaryMultiqc   } from '../subworkflows/nf-core/utils_nfcore_pipeline'
 include { softwareVersionsToYAML } from '../subworkflows/nf-core/utils_nfcore_pipeline'
 include { methodsDescriptionText } from '../subworkflows/local/utils_nfcore_pacvar_pipeline'
+include { optionalStepStatus     } from '../subworkflows/local/utils_nfcore_pacvar_pipeline'
+include { optionalStepNotRun     } from '../subworkflows/local/utils_nfcore_pacvar_pipeline'
 
 /*
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -76,6 +78,9 @@ workflow PACVAR {
     main:
     ch_versions = channel.empty()
     ch_multiqc_files = channel.empty()
+    // Lidya: [meta, step, ok|failed|not_run, detail] for the optional analyses; written to
+    // <outdir>/pipeline_info/<id>.optional_failures.tsv at the end
+    ch_optional_status = channel.empty()
 
     // demultiplexing
     if (!params.skip_demultiplexing) {
@@ -158,6 +163,7 @@ workflow PACVAR {
     bam_bai_ch = SAMTOOLS_SORT.out.bam.join(SAMTOOLS_INDEX.out.index)
     ordered_bam_ch = bam_bai_ch.map { meta, bam, bai -> [meta, bam] }
     ordered_bai_ch = bam_bai_ch.map { meta, bam, bai -> [meta, bai] }
+    ch_samples = bam_bai_ch.map { meta, _bam, _bai -> meta }
 
     //
     // Lidya QC: FastQC (reads) + samtools stats/flagstat + mosdepth (aligned BAM) into
@@ -197,14 +203,20 @@ workflow PACVAR {
     //
     if (params.workflow == 'repeat') {
         def sex_to_karyotype = ['MALE': 'XY', 'M': 'XY', 'XY': 'XY', 'FEMALE': 'XX', 'F': 'XX', 'XX': 'XX']
-        ch_karyotype = bam_bai_ch.map { meta, _bam, _bai ->
+        ch_karyotype_given = bam_bai_ch.map { meta, _bam, _bai ->
             def karyotype = sex_to_karyotype[(meta.karyotype ?: '').toString().toUpperCase()] ?:
                 sex_to_karyotype[(meta.sex ?: '').toString().toUpperCase()]
-            if (!karyotype) {
-                log.warn("Sample ${meta.id}: no karyotype or sex in the sample sheet; the repeat workflow does not infer sex from targeted data, TRGT uses XX. chrX loci (FMR1, AR, ...) need the sample sheet value.")
-            }
-            [meta, karyotype ?: 'XX']
+            [meta, karyotype ?: '']
         }
+        // one warning per run naming every sample without a value (not one per sample and consumer)
+        ch_karyotype_given
+            .filter { _meta, karyotype -> !karyotype }
+            .map { meta, _karyotype -> meta.id }
+            .collect()
+            .subscribe { ids ->
+                log.warn("No karyotype or sex in the sample sheet for ${ids.sort().join(', ')}: the repeat workflow does not infer sex from targeted data, so TRGT uses XX. chrX loci (FMR1, AR, ...) need the sample sheet value.")
+            }
+        ch_karyotype = ch_karyotype_given.map { meta, karyotype -> [meta, karyotype ?: 'XX'] }
     }
     else {
         INFER_SEX(MOSDEPTH.out.summary_txt, params.max_norm_female_chry_depth)
@@ -294,12 +306,25 @@ workflow PACVAR {
         // (SMN1/SMN2, GBA, CYP21A2, HBA1/HBA2, PMS2, STRC, F8, ...). Carrier screening input.
         // Published under <outdir>/paraphase/.
         //
+        // Optional: retried once, then ignored (conf/modules.config); the result per sample is
+        // in optional_failures.tsv, with one paraphase_region row per region Paraphase logged as
+        // "Gene processing failed for" (it exits 0 when a single region panics, as in the WDL).
         if (!params.skip_paraphase) {
             PARAPHASE(
                 bam_bai_ch,
                 fasta,
                 [[:], []]  // no custom region config: Paraphase's built-in GRCh38 regions
             )
+            ch_optional_status = ch_optional_status
+                .mix(optionalStepStatus(ch_samples, PARAPHASE.out.json, 'paraphase'))
+                .mix(PARAPHASE.out.failed_regions.flatMap { meta, failed ->
+                    failed.readLines()
+                        .findAll { line -> line.trim() }
+                        .collect { line -> [meta, 'paraphase_region', 'failed', line.trim().replaceAll(/\s+/, ' ')] }
+                })
+        }
+        else {
+            ch_optional_status = ch_optional_status.mix(optionalStepNotRun(ch_samples, 'paraphase', '--skip_paraphase'))
         }
 
         //
@@ -314,10 +339,17 @@ workflow PACVAR {
                 true,   // haplotype statistics JSON (--output-hap-stats), as the WDL
                 false   // no debug output
             )
+            ch_optional_status = ch_optional_status.mix(optionalStepStatus(ch_samples, MITORSAW_HAPLOTYPE.out.vcf, 'mitorsaw'))
+        }
+        else {
+            ch_optional_status = ch_optional_status.mix(optionalStepNotRun(ch_samples, 'mitorsaw', '--skip_mitorsaw'))
         }
 
         // Co-phase all available SNV and SV calls in a single HiPhase invocation.
         hiphase_enabled = !params.skip_phase && (!params.skip_snp || !params.skip_sv)
+        if (!params.skip_trgt && !hiphase_enabled) {
+            log.warn("TRGT runs without HiPhase (--skip_phase, or no SNV and no SV calls): the spanning reads carry no haplotags, so the dropout check reports PhasingDropout at every covered diploid locus and every homozygous call in repeats/<id>.disease_loci.tsv becomes no_call. Keep phasing on for the repeats panel.")
+        }
         if (hiphase_enabled) {
             hiphase_input_ch = bam_bai_ch
 
@@ -467,37 +499,56 @@ workflow PACVAR {
                 channel.value([[id: trgt_catalog_file.baseName], trgt_catalog_file]),
                 trgt_thresholds_file,
                 params.trgt_min_support_reads)
+            ch_optional_status = ch_optional_status.mix(REPEAT_CHARACTERIZATION.out.optional_status)
+        }
+        else {
+            ch_optional_status = ch_optional_status
+                .mix(optionalStepNotRun(ch_samples, 'trgt_dropouts', '--skip_trgt'))
+                .mix(optionalStepNotRun(ch_samples, 'trgt_plot', '--skip_trgt'))
         }
 
         //
         // Lidya: pharmacogenomic diplotypes with pb-StarPhase, as in PacBio HiFi-human-WGS-WDL
-        // v4.1.0: after HiPhase, on the phased SNV VCF, the phased SV VCF (when SVs were
-        // called) and the haplotagged BAM (HLA, CYP2D6). Needs --starphase_db (the PacBio
-        // container bakes the database in; the bioconda one does not). Without it the step is
-        // skipped with a warning, so runs and test profiles without PGx keep working.
+        // v4.1.0: after HiPhase, on the phased SNV VCF, the phased sawfish SV VCF and the
+        // haplotagged BAM (HLA, CYP2D6). The SV VCF is passed only when sv_caller is sawfish,
+        // as the WDL (sawfish is its only SV caller); with pbsv StarPhase runs without
+        // --sv-vcf. Needs --starphase_db (the PacBio container bakes the database in; the
+        // bioconda one does not). Without it the step is skipped with a warning, so runs and
+        // test profiles without PGx keep working. Optional: retried once, then ignored.
         // Published under <outdir>/pgx/.
         //
-        if (!params.skip_starphase) {
-            if (!params.starphase_db) {
-                log.warn("pb-StarPhase skipped: no --starphase_db (pbstarphase_<date>.json.gz, see docs/usage.md). Pass it, or --skip_starphase true to silence this.")
-            }
-            else if (!hiphase_enabled || params.skip_snp) {
-                log.warn("pb-StarPhase skipped: it needs the HiPhase-phased SNV VCF (phasing and SNV calling must be on).")
-            }
-            else {
-                starphase_sv_ch = params.skip_sv
-                    ? HIPHASE.out.vcfs.map { meta, _vcf -> [meta, [], []] }
-                    : HIPHASE.out.sv_vcfs.join(HIPHASE.out.sv_vcfs_indexes)
+        def starphase_not_run = ''
+        if (params.skip_starphase) {
+            starphase_not_run = '--skip_starphase'
+        }
+        else if (!params.starphase_db) {
+            starphase_not_run = 'no --starphase_db'
+            log.warn("pb-StarPhase skipped: no --starphase_db (pbstarphase_<date>.json.gz, see docs/usage.md). Pass it, or --skip_starphase true to silence this.")
+        }
+        else if (!hiphase_enabled || params.skip_snp) {
+            starphase_not_run = 'needs HiPhase and SNV calling'
+            log.warn("pb-StarPhase skipped: it needs the HiPhase-phased SNV VCF (phasing and SNV calling must be on).")
+        }
+        else {
+            starphase_sv_ch = (params.skip_sv || params.sv_caller != 'sawfish')
+                ? HIPHASE.out.vcfs.map { meta, _vcf -> [meta, [], []] }
+                : HIPHASE.out.sv_vcfs.join(HIPHASE.out.sv_vcfs_indexes)
 
-                PBSTARPHASE_DIPLOTYPE(
-                    HIPHASE.out.vcfs
-                        .join(HIPHASE.out.vcfs_indexes)
-                        .join(starphase_sv_ch)
-                        .join(phased_bam_bai_ch),
-                    fasta_with_fai_ch,
-                    file(params.starphase_db, checkIfExists: true)
-                )
-            }
+            starphase_input_ch = HIPHASE.out.vcfs
+                .join(HIPHASE.out.vcfs_indexes)
+                .join(starphase_sv_ch)
+                .join(phased_bam_bai_ch)
+
+            PBSTARPHASE_DIPLOTYPE(
+                starphase_input_ch,
+                fasta_with_fai_ch,
+                file(params.starphase_db, checkIfExists: true)
+            )
+            ch_optional_status = ch_optional_status.mix(
+                optionalStepStatus(starphase_input_ch.map { row -> row[0] }, PBSTARPHASE_DIPLOTYPE.out.json, 'starphase'))
+        }
+        if (starphase_not_run) {
+            ch_optional_status = ch_optional_status.mix(optionalStepNotRun(ch_samples, 'starphase', starphase_not_run))
         }
 
         if (!params.skip_fiberseq) {
@@ -522,8 +573,21 @@ workflow PACVAR {
             repeat_catalog_ch,
             [],
             params.trgt_min_support_reads)
+        ch_optional_status = ch_optional_status.mix(REPEAT_CHARACTERIZATION.out.optional_status)
 
     }
+
+    //
+    // Lidya: <outdir>/pipeline_info/<id>.optional_failures.tsv, one row per optional analysis
+    // (and per failed Paraphase region): step, status (ok | failed | not_run), detail. An
+    // ignored failure leaves no output, so this file is how downstream tells "failed" from
+    // "not run". Header first, rows sorted.
+    //
+    ch_optional_status
+        .map { meta, step, status, detail -> [meta.id, "${step}\t${status}\t${detail}".toString()] }
+        .groupTuple()
+        .map { id, rows -> ["${id}.optional_failures.tsv", (['step\tstatus\tdetail'] + rows.sort()).join('\n') + '\n'] }
+        .collectFile(storeDir: "${outdir}/pipeline_info")
 
     // MODULE: MultiQC
     // Lidya: ch_multiqc_files is initialised at the top and already carries the QC

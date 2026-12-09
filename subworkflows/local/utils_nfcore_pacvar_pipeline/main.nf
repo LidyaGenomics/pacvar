@@ -188,6 +188,33 @@ workflow PIPELINE_COMPLETION {
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
 //
+// Lidya: status rows for optional analyses (Paraphase, MitorSaw, pb-StarPhase, TRGT dropouts,
+// TRGT plots, Kivvi later). Those steps retry once and are then ignored (conf/modules.config),
+// so an ignored failure leaves no output: a sample that was expected but wrote nothing failed.
+// expected: [meta] per sample the step ran for; output: [meta, ...] per sample that finished.
+// Returns [meta, step, status (ok | failed), detail].
+//
+def optionalStepStatus(expected, output, step) {
+    return expected
+        .map { meta -> [meta, step] }
+        .join(output.map { row -> [row[0], 'ok'] }, remainder: true)
+        .filter { _meta, step_name, _status -> step_name != null }
+        .map { meta, step_name, status ->
+            status
+                ? [meta, step_name, 'ok', '']
+                : [meta, step_name, 'failed', 'failed after one retry and was ignored; see the execution trace']
+        }
+}
+
+//
+// Lidya: status rows for an optional analysis that did not run for any sample.
+// samples: [meta] per sample. Returns [meta, step, 'not_run', reason].
+//
+def optionalStepNotRun(samples, step, reason) {
+    return samples.map { meta -> [meta, step, 'not_run', reason] }
+}
+
+//
 // Check and validate pipeline parameters
 //
 def validateInputParameters() {

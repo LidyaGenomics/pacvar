@@ -121,6 +121,24 @@ curl -L -o pbstarphase_20261030.json.gz \
 ```
 
 pb-StarPhase runs after HiPhase, so phasing (`--skip_phase false`) and SNV calling must be on.
+It gets the phased SV VCF only with `--sv_caller sawfish`, as the PacBio WDL (whose SV caller
+is sawfish). With `--sv_caller pbsv` it runs without `--sv-vcf`: diplotypes then miss gene
+deletions that only show up as SVs (for example CYP2C19 or CYP2D6 deletions).
+
+### Optional analyses
+
+Paraphase, MitorSaw, pb-StarPhase, the TRGT dropout check and the TRGT plots (Kivvi too, once
+added) are optional: a failed task is retried once with more resources, then ignored, so the
+run still finishes with the SNV, SV and TRGT results. Each sample gets
+`<outdir>/pipeline_info/<sample>.optional_failures.tsv` with `ok`, `failed` or `not_run` per
+step (and one row per Paraphase region that failed); see docs/output.md.
+
+### Repeats table and phasing
+
+The TRGT disease-locus table (`repeats/<sample>.disease_loci.tsv`) needs HiPhase: the dropout
+check uses the haplotags HiPhase writes on the reads. With `--skip_phase` every homozygous
+disease-locus call becomes `no_call`, and the pipeline warns at startup. Keep phasing on
+whenever the repeats panel is used.
 
 ### Updating the pipeline
 

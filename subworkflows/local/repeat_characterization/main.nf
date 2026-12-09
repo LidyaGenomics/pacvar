@@ -6,6 +6,8 @@ include { SAMTOOLS_SORT  as SAMTOOLS_SORT_TRGT   } from '../../../modules/nf-cor
 include { SAMTOOLS_INDEX as SAMTOOLS_INDEX_TRGT  } from '../../../modules/nf-core/samtools/index/main'
 include { TRGT_DROPOUTS                          } from '../../../modules/local/trgt_dropouts/main'
 include { TRGT_DISEASE_SUMMARY                   } from '../../../modules/local/trgt_disease_summary/main'
+include { optionalStepStatus                     } from '../utils_nfcore_pacvar_pipeline'
+include { optionalStepNotRun                     } from '../utils_nfcore_pacvar_pipeline'
 
 //
 // TRGT genotype, sorted and indexed VCF and spanning BAM, plots.
@@ -16,6 +18,10 @@ include { TRGT_DISEASE_SUMMARY                   } from '../../../modules/local/
 //           on the spanning BAM and feeds the table, so a dropped allele is never "normal".
 //   repeat: catalog = params.intervals (PureTarget panel), no table, plots for
 //           meta.repeat_id / params.repeat_id (every catalog locus when both are empty).
+// TRGT_DROPOUTS and TRGT_PLOT are optional: they retry once and are then ignored
+// (conf/modules.config). A failed dropout check still gives the table, with every row flagged
+// dropout_check_unavailable and calls that are not heterozygous at diploid loci as no_call.
+// optional_status says ok / failed / not_run per sample and step.
 //
 workflow REPEAT_CHARACTERIZATION {
 
@@ -57,26 +63,40 @@ workflow REPEAT_CHARACTERIZATION {
     spanning_bam_bai_ch = SAMTOOLS_SORT_TRGT.out.bam.join(SAMTOOLS_INDEX_TRGT.out.index)
     bam_bai_vcf_tbi_ch = spanning_bam_bai_ch.join(vcf_tbi_ch)
 
+    ch_optional_status = channel.empty()
+
     if (disease_thresholds) {
         // Lidya: coverage dropouts (PacBio WDL v4.1.0: --coverage 2, sample ploidy BED)
+        dropouts_input_ch = spanning_bam_bai_ch.join(bam_bai_karyotype.map { meta, _bam, _bai, _karyotype, ploidy_bed -> [meta, ploidy_bed] })
         TRGT_DROPOUTS(
-            spanning_bam_bai_ch.join(bam_bai_karyotype.map { meta, _bam, _bai, _karyotype, ploidy_bed -> [meta, ploidy_bed] }),
+            dropouts_input_ch,
             catalog,
             2)
+        ch_optional_status = ch_optional_status.mix(
+            optionalStepStatus(dropouts_input_ch.map { meta, _bam, _bai, _bed -> meta }, TRGT_DROPOUTS.out.dropouts, 'trgt_dropouts'))
 
-        // Lidya: per-sample disease-locus table; plot only the disease loci TRGT genotyped
+        // Lidya: per-sample disease-locus table; plot only the disease loci TRGT genotyped.
+        // A sample whose dropout check failed still gets the table, without the dropouts TSV.
         TRGT_DISEASE_SUMMARY(
             vcf_tbi_ch
-                .join(TRGT_DROPOUTS.out.dropouts)
+                .join(TRGT_DROPOUTS.out.dropouts, remainder: true)
+                .filter { _meta, vcf, _tbi, _dropouts -> vcf != null }
+                .map { meta, vcf, tbi, dropouts -> [meta, vcf, tbi, dropouts ?: []] }
                 .join(bam_bai_karyotype.map { meta, _bam, _bai, karyotype, _ploidy_bed -> [meta, karyotype] }),
             disease_thresholds,
             min_support)
         disease_tsv_ch = TRGT_DISEASE_SUMMARY.out.tsv
         dropouts_ch = TRGT_DROPOUTS.out.dropouts
 
+        plot_ids_ch = TRGT_DISEASE_SUMMARY.out.plot_ids.map { meta, ids -> [meta, ids.text.trim()] }
         plot_input_ch = bam_bai_vcf_tbi_ch
-            .join(TRGT_DISEASE_SUMMARY.out.plot_ids.map { meta, ids -> [meta, ids.text.trim()] })
+            .join(plot_ids_ch)
             .filter { _meta, _bam, _bai, _vcf, _tbi, ids -> ids }
+        ch_optional_status = ch_optional_status.mix(
+            optionalStepNotRun(
+                plot_ids_ch.filter { _meta, ids -> !ids }.map { meta, _ids -> meta },
+                'trgt_plot',
+                'no disease locus genotyped'))
     }
     else {
         disease_tsv_ch = channel.empty()
@@ -92,6 +112,8 @@ workflow REPEAT_CHARACTERIZATION {
         fasta,
         fasta_fai,
         catalog)
+    ch_optional_status = ch_optional_status.mix(
+        optionalStepStatus(plot_input_ch.map { meta, _bam, _bai, _vcf, _tbi, _ids -> meta }, TRGT_PLOT.out.plot, 'trgt_plot'))
 
     emit:
     vcf          = vcf_tbi_ch            // channel: [ val(meta), path(vcf.gz), path(tbi) ]
@@ -99,4 +121,5 @@ workflow REPEAT_CHARACTERIZATION {
     disease_tsv  = disease_tsv_ch        // channel: [ val(meta), path(tsv) ]
     dropouts     = dropouts_ch           // channel: [ val(meta), path(txt) ]
     plots        = TRGT_PLOT.out.plot    // channel: [ val(meta), path(png) ]
+    optional_status = ch_optional_status // channel: [ val(meta), val(step), val(ok|failed|not_run), val(detail) ]
 }

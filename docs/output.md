@@ -269,6 +269,11 @@ step then writes one row per known disease locus, and the loci TRGT genotyped ar
 In the `repeat` workflow the catalog is `--intervals` and the plots follow `repeat_id`; no
 disease-locus table is written there.
 
+The disease-locus table needs HiPhase. The dropout check reads the HiPhase haplotags (`HP`) on
+the spanning reads; with `--skip_phase` (or with neither SNV nor SV calling) no read is
+haplotagged, every covered diploid locus is a `PhasingDropout`, and every homozygous call
+becomes `no_call`. The pipeline warns at startup in that case.
+
 <details markdown="1">
 <summary>Output files</summary>
 
@@ -277,8 +282,14 @@ disease-locus table is written there.
   - `<sample>.trgt.spanning.sorted.bam` and `.bai`: reads spanning each repeat
   - `<sample>.trgt.dropouts.txt` (WGS only): PacBio `find_trgt_dropouts.py` 0.3.0 output, as
     in the WDL (`--coverage 2`, the XX or XY ploidy BED): catalog loci where a haplotype has
-    fewer than 2 spanning reads (`FullDropout`, `HaplotypeDropout`, `PhasingDropout`) or where
-    low-quality reads were seen, with per-haplotype read counts
+    fewer than 2 spanning reads (`FullDropout`: too few reads in total; `HaplotypeDropout`:
+    one HiPhase haplotype below 2; `PhasingDropout`: both haplotypes below 2 but enough
+    unphased reads) or where low-quality reads were seen, with per-haplotype read counts.
+    The script ships as a module template (`modules/local/trgt_dropouts/templates/`), so it
+    runs on k8s without the pipeline's `bin/` directory. Optional: if it fails (after one
+    retry) the file is missing, `pipeline_info/<sample>.optional_failures.tsv` says
+    `trgt_dropouts failed`, and the table below is still written with every row flagged
+    `dropout_check_unavailable`
   - `<sample>.disease_loci.tsv` (WGS only): one row per disease locus with `sample`,
     `karyotype`, `trid`, `gene`,
     `disease`, `inheritance`, coordinates, reference and pathogenic motifs, `genotype`, per
@@ -291,20 +302,25 @@ disease-locus table is written there.
     computed), `motif_dependent_review`, `between_normal_and_pathogenic_ranges`,
     `count_from_length`, `low_support` (a called allele has fewer than
     `--trgt_min_support_reads` reads; checked per allele), `partial_genotype`,
-    `possible_dropout`, `phasing_dropout`, `monoallelic_recessive`, `no_genotype`,
-    `not_genotyped`, `matched_by_coordinates`. A `no_call` at a disease locus means not
-    assessable (for example a possible large expansion that no read spans), never normal.
-    The status is `no_call` when an allele is under the read threshold, the genotype is
-    partial, or the dropouts file reports `FullDropout` or `HaplotypeDropout`, or
-    `PhasingDropout` with a homozygous call (`possible_dropout`). A heterozygous call with
-    `PhasingDropout` keeps its status and gets `phasing_dropout`, because both alleles were
-    observed. The status is allele level (the worst allele): at an AR locus, or an XR locus
+    `possible_dropout`, `haplotype_dropout`, `phasing_dropout`, `dropout_check_unavailable`,
+    `monoallelic_recessive`, `no_genotype`, `not_genotyped`, `matched_by_coordinates`. A
+    `no_call` at a disease locus means not assessable (for example a possible large expansion
+    that no read spans), never normal. The status is `no_call` when an allele is under the
+    read threshold, the genotype is partial, or the dropouts file reports `FullDropout`
+    (`possible_dropout`). `HaplotypeDropout` and `PhasingDropout` follow one rule: a call that
+    is not heterozygous becomes `no_call` (`possible_dropout`, a second unseen allele cannot
+    be excluded); a heterozygous call keeps its status and gets `haplotype_dropout` or
+    `phasing_dropout`, because both alleles were observed, each with at least
+    `--trgt_min_support_reads` reads. When the dropouts file is missing (`trgt_dropouts`
+    failed), every row gets `dropout_check_unavailable` and calls that are not heterozygous
+    at a diploid locus become `no_call` (`possible_dropout`). The status is allele level (the worst allele): at an AR locus, or an XR locus
     in an XX sample, exactly one allele in the pathogenic range is a carrier state and gets
     `monoallelic_recessive` while the status stays `full_mutation`. Read the status together
     with `inheritance` and `genotype`.
   - `plots/<sample>/`: TRGT plots per genotyped disease locus (`<sample>_<TRID>_motifs.png`,
-    `<sample>_<TRID>_meth.png`). Plots are best-effort: a locus that fails to plot is skipped
-    with a warning and a failed plot task does not fail the run.
+    `<sample>_<TRID>_meth.png`). Plots are optional: a locus that fails to plot is skipped
+    with a warning; a failed plot task is retried once, then ignored (`trgt_plot failed` in
+    `pipeline_info/<sample>.optional_failures.tsv`).
 
 Ranges come from STRchive v2.29.1 (CC-BY-4.0; credit STRchive where results are shown). They are
 curated literature estimates and need clinician sign-off before clinical display.
@@ -325,8 +341,10 @@ v4.1.0: it runs on the aligned BAM (not the haplotagged one) with `--genome 38` 
 GRCh38 regions, among them SMN1/SMN2, RCCX (CYP21A2, TNXB, C4A/C4B), PMS2, STRC, IKBKG, NCF1,
 NEB, F8 (intron 22 inversion), HBA1/HBA2, GBA, CYP11B1/CYP11B2, CFH/CFHR1-4, OPN1LW/OPN1MW,
 CLCNKB and TPSAB1. WGS needs at least 20x, ideally 30x. Paraphase exits 0 when a single region
-fails; such regions are missing from the JSON and logged as `Gene processing failed for` in the
-task log.
+fails; such regions are missing from the JSON and logged as `Gene processing failed for`. As
+in the WDL those lines are collected: `<sample>.paraphase.failed_regions.txt` here, and one
+`paraphase_region failed` row each in `pipeline_info/<sample>.optional_failures.tsv`.
+Paraphase is optional: a failed task is retried once, then ignored (`paraphase failed`).
 
 <details markdown="1">
 <summary>Output files</summary>
@@ -339,6 +357,9 @@ task log.
     (for review in IGV)
   - `<sample>_paraphase_vcfs/<sample>_<region>.vcf.gz` and `.tbi`: variants per haplotype for
     each region
+  - `<sample>.paraphase.log`: the Paraphase log (stdout and stderr)
+  - `<sample>.paraphase.failed_regions.txt`: the `Gene processing failed for` log lines (empty
+    when every region was processed)
 
 </details>
 
@@ -348,9 +369,13 @@ Paraphase is under the PacBio Software License.
 
 [pb-StarPhase](https://github.com/PacificBiosciences/pb-StarPhase) 2.3.0 calls
 pharmacogenomic star-allele diplotypes. Lidya addition, as in PacBio HiFi-human-WGS-WDL v4.1.0:
-it runs after HiPhase on the phased SNV VCF, the phased SV VCF (when SVs were called; enables
-SV-aware calls such as gene deletions) and the haplotagged BAM (enables HLA and CYP2D6 typing),
-with the database from `--starphase_db`. The database `pbstarphase_20261030.json.gz` covers 35
+it runs after HiPhase on the phased SNV VCF, the phased SV VCF and the haplotagged BAM (enables
+HLA and CYP2D6 typing), with the database from `--starphase_db`. The SV VCF (SV-aware calls
+such as CYP2C19 or CYP2D6 gene deletions) is passed only with `--sv_caller sawfish`, the WDL's
+SV caller; with `--sv_caller pbsv` (or `--skip_sv`) StarPhase runs without `--sv-vcf`, so
+gene deletions visible only as SVs are not used in the diplotype. pb-StarPhase is optional: a
+failed task is retried once, then ignored (`starphase failed` in
+`pipeline_info/<sample>.optional_failures.tsv`). The database `pbstarphase_20261030.json.gz` covers 35
 genes: 23 CPIC variant-based genes, 11 HLA genes and CYP2D6 (CPIC API 2026-10-30, PharmVar
 6.2.29, IMGT/HLA 3.66.0). PharmCAT is not run (the WDL dropped it in v4.0.0); the TSV below is
 its outside-call input if phenotypes and CPIC recommendations are added later.
@@ -376,6 +401,9 @@ remapping reads away from nuclear mitochondrial segments (NUMTs). Lidya addition
 HiFi-human-WGS-WDL v4.1.0: it runs on the aligned BAM (not the haplotagged one) with the
 default settings (heteroplasmy floor `--minimum-maf 0.10`, at least 3 reads per haplotype); the
 reference must contain `chrM`. MitorSaw is marked pre-release / research use only by PacBio.
+Resources as the WDL: 4 CPUs and 32 GB (NUMT remapping), doubled on the retry. MitorSaw is
+optional: a failed task is retried once, then ignored (`mitorsaw failed` in
+`pipeline_info/<sample>.optional_failures.tsv`).
 
 <details markdown="1">
 <summary>Output files</summary>
@@ -513,6 +541,14 @@ Results generated by MultiQC collate pipeline QC from supported tools e.g. FastQ
   - Reports generated by the pipeline: `pipeline_report.html`, `pipeline_report.txt` and `software_versions.yml`. The `pipeline_report*` files will only be present if the `--email` / `--email_on_fail` parameter's are used when running the pipeline.
   - Reformatted samplesheet files used as input to the pipeline: `samplesheet.valid.csv`.
   - Parameters used by the pipeline run: `params.json`.
+  - `<sample>.optional_failures.tsv` (Lidya): one row per optional analysis with `step`,
+    `status` and `detail`. Steps: `paraphase`, `mitorsaw`, `starphase`, `trgt_dropouts`,
+    `trgt_plot` (`repeat` workflow: `trgt_plot` only), plus one `paraphase_region` row per
+    region Paraphase could not process (detail = its log line). Status `ok`, `failed` (the
+    task failed, was retried once and then ignored, so its outputs are missing; the SNV, SV
+    and TRGT results are not affected) or `not_run` (detail = why: a `--skip_*` flag, no
+    `--starphase_db`, no disease locus genotyped, ...). Downstream reads this file to tell a
+    failed analysis from one that was not run.
 
 </details>
 

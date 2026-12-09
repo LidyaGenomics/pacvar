@@ -109,7 +109,8 @@
                     "paraphase": {
                         "branch": "master",
                         "git_sha": "9804fc814f848fd7100b2203e35ff6d5321d031f",
-                        "installed_by": ["modules"]
+                        "installed_by": ["modules"],
+                        "patch": "modules/nf-core/paraphase/paraphase.diff"
                     },
                     "pbcpgtools/alignedbamtocpgscores": {
                         "branch": "master",
