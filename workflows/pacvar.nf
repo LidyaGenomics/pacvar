@@ -408,7 +408,7 @@ workflow PACVAR {
         // Co-phase all available SNV and SV calls in a single HiPhase invocation.
         hiphase_enabled = !params.skip_phase && (!params.skip_snp || !params.skip_sv)
         if (!params.skip_trgt && !hiphase_enabled) {
-            log.warn("TRGT runs without HiPhase (--skip_phase, or no SNV and no SV calls): the spanning reads carry no haplotags, so the dropout check reports PhasingDropout at every covered diploid locus and every homozygous call in repeats/<id>.disease_loci.tsv becomes no_call. Keep phasing on for the repeats panel.")
+            log.warn("TRGT runs without HiPhase (--skip_phase, or no SNV and no SV calls): the spanning reads carry no haplotags, so the dropout check reports PhasingDropout at every covered diploid locus and every call at those loci in repeats/<id>.disease_loci.tsv becomes no_call (strict dropout rule). Keep phasing on for the repeats panel.")
         }
         if (hiphase_enabled) {
             hiphase_input_ch = bam_bai_ch

@@ -187,8 +187,8 @@ a sample under 25x mean depth (30x for D4Z4) keeps `ok` with a `low_coverage` de
 ### Repeats table and phasing
 
 The TRGT disease-locus table (`repeats/<sample>.disease_loci.tsv`) needs HiPhase: the dropout
-check uses the haplotags HiPhase writes on the reads. With `--skip_phase` every homozygous
-disease-locus call becomes `no_call`, and the pipeline warns at startup. Keep phasing on
+check uses the haplotags HiPhase writes on the reads. With `--skip_phase` every covered
+diploid disease locus is a `PhasingDropout` and becomes `no_call` (strict dropout rule), and the pipeline warns at startup. Keep phasing on
 whenever the repeats panel is used.
 
 ### Updating the pipeline

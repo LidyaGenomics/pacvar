@@ -52,7 +52,9 @@ check CANVAS_RFC1 allele2_repeat_count 500
 check CANVAS_RFC1 status full_mutation
 check CANVAS_RFC1 flags monoallelic_recessive,motif_dependent_review
 check CHNG3_MIR7-2 allele1_status normal
-check CHNG3_MIR7-2 status full_mutation
+check CHNG3_MIR7-2 allele2_status full_mutation
+# locus status is no_call: HaplotypeDropout at this locus (strict rule, see below)
+check CHNG3_MIR7-2 status no_call
 check ADTKD_MUC1 status no_call
 check ADTKD_MUC1 flags motif_dependent_review,range_not_defined
 check SCA1_ATXN1 status normal
@@ -78,21 +80,25 @@ check SCA7_ATXN7 allele1_status normal
 check SCA7_ATXN7 allele2_status no_call
 check SCA7_ATXN7 status no_call
 check SCA7_ATXN7 flags low_support
-# find_trgt_dropouts.py: haplotype dropout at a homozygous normal call is not normal
+# find_trgt_dropouts.py, strict rule (owner decision 2026-12-09): any dropout at a disease
+# locus is no_call whatever the genotype, with the specific flag kept.
+# haplotype dropout at a homozygous normal call is not normal
 check FTDALS1_C9orf72 status no_call
-check FTDALS1_C9orf72 flags possible_dropout
+check FTDALS1_C9orf72 flags haplotype_dropout,possible_dropout
 check FTDALS1_C9orf72 dropout HaplotypeDropout
-# haplotype dropout at a heterozygous call: both alleles seen, status kept (same rule as
-# phasing dropout)
-check CHNG3_MIR7-2 status full_mutation
-check CHNG3_MIR7-2 flags haplotype_dropout
+# haplotype dropout at a heterozygous call (both alleles seen, one a full mutation): no_call,
+# the allele statuses stay readable
+check CHNG3_MIR7-2 status no_call
+check CHNG3_MIR7-2 allele2_status full_mutation
+check CHNG3_MIR7-2 flags haplotype_dropout,possible_dropout
 check CHNG3_MIR7-2 dropout HaplotypeDropout
-# phasing dropout: homozygous call = no_call, heterozygous call keeps its status
+# phasing dropout: homozygous and heterozygous calls are both no_call
 check DM2_CNBP status no_call
-check DM2_CNBP flags possible_dropout
+check DM2_CNBP flags phasing_dropout,possible_dropout
 check DM2_CNBP dropout PhasingDropout
-check SCA6_CACNA1A status normal
-check SCA6_CACNA1A flags phasing_dropout
+check SCA6_CACNA1A status no_call
+check SCA6_CACNA1A flags phasing_dropout,possible_dropout
+check SCA6_CACNA1A dropout PhasingDropout
 # partial genotype
 check HSAN-VIII_PRDM12 status no_call
 check HSAN-VIII_PRDM12 flags partial_genotype
@@ -149,8 +155,8 @@ check HD_HTT status full_mutation "$T"
 check HD_HTT flags "" "$T"
 check SCA1_ATXN1 status normal "$T"
 check SCA1_ATXN1 flags matched_by_coordinates "$T"
-check CHNG3_MIR7-2 status full_mutation "$T"
-check CHNG3_MIR7-2 flags haplotype_dropout,matched_by_previous_id "$T"
+check CHNG3_MIR7-2 status no_call "$T"
+check CHNG3_MIR7-2 flags haplotype_dropout,matched_by_previous_id,possible_dropout "$T"
 check SCA3_ATXN3 status no_call "$T"
 check SCA3_ATXN3 flags not_genotyped,possible_dropout "$T"
 check FXS_FMR1 status not_in_catalog "$T"

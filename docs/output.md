@@ -277,8 +277,8 @@ disease-locus table is written there.
 
 The disease-locus table needs HiPhase. The dropout check reads the HiPhase haplotags (`HP`) on
 the spanning reads; with `--skip_phase` (or with neither SNV nor SV calling) no read is
-haplotagged, every covered diploid locus is a `PhasingDropout`, and every homozygous call
-becomes `no_call`. The pipeline warns at startup in that case.
+haplotagged, every covered diploid locus is a `PhasingDropout`, and every call at such a
+locus becomes `no_call`. The pipeline warns at startup in that case.
 
 <details markdown="1">
 <summary>Output files</summary>
@@ -329,11 +329,10 @@ becomes `no_call`. The pipeline warns at startup in that case.
     read threshold, the genotype is partial, the count is not a pathogenic-motif count of the
     disease locus (`coordinate_match_unverified`, `pathogenic_motif_not_in_catalog`; the
     ranges are in pathogenic-motif repeat units), or the dropouts file reports `FullDropout`
-    (`possible_dropout`). `HaplotypeDropout` and `PhasingDropout` follow one rule: a call that
-    is not heterozygous becomes `no_call` (`possible_dropout`, a second unseen allele cannot
-    be excluded); a heterozygous call keeps its status and gets `haplotype_dropout` or
-    `phasing_dropout`, because both alleles were observed, each with at least
-    `--trgt_min_support_reads` reads. When the dropouts file is missing (`trgt_dropouts`
+    (`possible_dropout`). Strict dropout rule (owner decision 2026-12-09): `HaplotypeDropout`
+    and `PhasingDropout` also make the locus `no_call` whatever the genotype, heterozygous
+    calls included, with `possible_dropout` plus the specific flag `haplotype_dropout` or
+    `phasing_dropout`; the allele fields and allele statuses stay filled in for review. When the dropouts file is missing (`trgt_dropouts`
     failed), every row gets `dropout_check_unavailable` and calls that are not heterozygous
     at a diploid locus become `no_call` (`possible_dropout`). The status is allele level (the worst allele): at an AR locus, or an XR locus
     in an XX sample, exactly one allele in the pathogenic range is a carrier state and gets

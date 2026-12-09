@@ -42,18 +42,17 @@
 # the normal allele in the VCF). So the locus status is no_call when:
 #   - any called allele has fewer than min_support reads (flag low_support),
 #   - the genotype is partial, for example 0/. (flag partial_genotype),
-#   - find_trgt_dropouts.py reports FullDropout (flag possible_dropout),
-#   - it reports HaplotypeDropout (one HiPhase haplotype below the coverage) or
-#     PhasingDropout (reads present but not assigned to haplotypes) and the call is not
-#     heterozygous: a second, unseen allele cannot be excluded (flag possible_dropout).
-#     A heterozygous call keeps its status with the flag haplotype_dropout or
-#     phasing_dropout: both alleles were observed, each with at least min_support reads.
+#   - find_trgt_dropouts.py reports any dropout at the locus, whatever the genotype
+#     (strict rule, owner decision 2026-12-09; heterozygous calls included):
+#     FullDropout (flag possible_dropout), HaplotypeDropout (one HiPhase haplotype below
+#     the coverage; flags possible_dropout and haplotype_dropout) or PhasingDropout (reads
+#     present but not assigned to haplotypes; flags possible_dropout and phasing_dropout).
 #   - the dropouts table is missing (the TRGT_DROPOUTS step failed) and the call is not
 #     heterozygous at a diploid locus (flag dropout_check_unavailable on every row).
 # The dropout type is written to the dropout column in every case.
 #
 # Haplotypes come from HiPhase (HP tags on the spanning reads). Without phasing every
-# covered diploid locus is a PhasingDropout, so every homozygous call becomes no_call.
+# covered diploid locus is a PhasingDropout, so every call at such a locus becomes no_call.
 #
 # The locus status is the worst allele status (allele level). At an AR locus, or an XR locus
 # in an XX sample, exactly one allele in the pathogenic range is a carrier state: the status
@@ -95,8 +94,8 @@ OUT_COLUMNS = [
     "status", "flags", "dropout", "threshold_source", "trgt_catalog", "trgt_catalog_genome_wide",
 ]
 
-# FullDropout is no_call whatever the genotype; the haplotype-level types only when the
-# call is not heterozygous (flag name when it is).
+# Every dropout type is no_call whatever the genotype (strict rule); the haplotype-level
+# types also keep their own flag.
 DROPOUT_FULL = "FullDropout"
 DROPOUT_HAPLOTYPE_FLAGS = {"HaplotypeDropout": "haplotype_dropout", "PhasingDropout": "phasing_dropout"}
 
@@ -485,10 +484,8 @@ def summarise(vcf_path, thresholds_path, prefix, sample_name, min_support,
         if dropout == DROPOUT_FULL:
             dropout_no_call = True
         elif dropout in DROPOUT_HAPLOTYPE_FLAGS:
-            if heterozygous:
-                flags.add(DROPOUT_HAPLOTYPE_FLAGS[dropout])
-            else:
-                dropout_no_call = True
+            flags.add(DROPOUT_HAPLOTYPE_FLAGS[dropout])
+            dropout_no_call = True
         elif not dropout_check:
             flags.add("dropout_check_unavailable")
             if alleles and not heterozygous and expected_ploidy(locus.get("chrom", ""), karyotype) == 2:
