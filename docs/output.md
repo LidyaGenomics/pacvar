@@ -512,7 +512,7 @@ MitorSaw is under the PacBio Software License.
 <details markdown="1">
 <summary>Output files</summary>
 
-- `pgcpgtools/`
+- `pbcpgtools/`
   - `<basename>.cpgscores.combined.bed.gz`: Combined methylation scores across both haplotypes in BED format.
   - `<basename>.cpgscores.combined.bed.gz.tbi`: Index of the combined methylation scores across both haplotypes in BED format.
   - `<basename>.cpgscores.combined.bw`: Combined methylation scores in BigWig format for genome browser visualization.
@@ -550,7 +550,7 @@ The `aligned_bam_to_cpg_scores` tool from [pb-CpG-tools](https://github.com/Paci
 
 [MethBat](https://github.com/PacificBiosciences/MethBat) 1.2.0 is the methylation step of
 PacBio HiFi-human-WGS-WDL v4.1.0, which replaced pb-CpG-tools with it in v4.0.0. pacvar runs it
-next to pb-CpG-tools: `pgcpgtools/` is unchanged and still on by default, because the Genesus
+next to pb-CpG-tools: `pbcpgtools/` is unchanged and still on by default, because the Genesus
 methylation UI reads it; moving the UI to MethBat is a downstream change.
 
 `methbat pileup` runs on the HiPhase haplotagged BAM with the WDL settings: 5mC and 5hmC (6mA
