@@ -18,12 +18,18 @@
 # the normal allele in the VCF). So the locus status is no_call when:
 #   - any called allele has fewer than min_support reads (flag low_support),
 #   - the genotype is partial, for example 0/. (flag partial_genotype),
-#   - find_trgt_dropouts.py reports FullDropout or HaplotypeDropout (flag possible_dropout),
-#   - it reports PhasingDropout (reads present but not assigned to haplotypes) and the call
-#     is homozygous, so a second, unseen allele cannot be excluded (flag possible_dropout).
-#     A heterozygous call with PhasingDropout keeps its status with the flag phasing_dropout,
-#     because both alleles were observed.
+#   - find_trgt_dropouts.py reports FullDropout (flag possible_dropout),
+#   - it reports HaplotypeDropout (one HiPhase haplotype below the coverage) or
+#     PhasingDropout (reads present but not assigned to haplotypes) and the call is not
+#     heterozygous: a second, unseen allele cannot be excluded (flag possible_dropout).
+#     A heterozygous call keeps its status with the flag haplotype_dropout or
+#     phasing_dropout: both alleles were observed, each with at least min_support reads.
+#   - the dropouts table is missing (the TRGT_DROPOUTS step failed) and the call is not
+#     heterozygous at a diploid locus (flag dropout_check_unavailable on every row).
 # The dropout type is written to the dropout column in every case.
+#
+# Haplotypes come from HiPhase (HP tags on the spanning reads). Without phasing every
+# covered diploid locus is a PhasingDropout, so every homozygous call becomes no_call.
 #
 # The locus status is the worst allele status (allele level). At an AR locus, or an XR locus
 # in an XX sample, exactly one allele in the pathogenic range is a carrier state: the status
@@ -50,7 +56,10 @@ OUT_COLUMNS = [
     "status", "flags", "dropout", "threshold_source",
 ]
 
-DROPOUT_NO_CALL = ("FullDropout", "HaplotypeDropout")
+# FullDropout is no_call whatever the genotype; the haplotype-level types only when the
+# call is not heterozygous (flag name when it is).
+DROPOUT_FULL = "FullDropout"
+DROPOUT_HAPLOTYPE_FLAGS = {"HaplotypeDropout": "haplotype_dropout", "PhasingDropout": "phasing_dropout"}
 
 
 def to_int(value):
@@ -153,10 +162,11 @@ def parse_label_id(label):
 
 
 def read_dropouts(path):
-    """find_trgt_dropouts.py output: TRID -> dropout type ('' when only fail reads)."""
-    dropouts = {}
+    """find_trgt_dropouts.py output: TRID -> dropout type ('' when only fail reads).
+    None when there is no dropouts table (the dropout check is unavailable)."""
     if not path or path in ("-", "NO_FILE", "[]"):
-        return dropouts
+        return None
+    dropouts = {}
     with open(path) as handle:
         header = None
         for line in handle:
@@ -250,6 +260,16 @@ def classify(count, locus, flags):
     return "normal"
 
 
+def expected_ploidy(chrom, karyotype):
+    """Diploid except chrX and chrY in an XY sample (haploid) and chrY in an XX sample."""
+    name = chrom[3:] if chrom.startswith("chr") else chrom
+    if name == "Y":
+        return 1 if karyotype == "XY" else 0
+    if name == "X" and karyotype == "XY":
+        return 1
+    return 2
+
+
 def is_recessive_for(inheritance, karyotype):
     modes = set(m.strip() for m in inheritance.split(",") if m.strip())
     if modes == set(["AR"]):
@@ -262,6 +282,9 @@ def summarise(vcf_path, thresholds_path, prefix, sample_name, min_support,
     loci = read_thresholds(thresholds_path)
     records = read_vcf(vcf_path, sample_name)
     dropouts = read_dropouts(dropouts_path)
+    dropout_check = dropouts is not None
+    if not dropout_check:
+        dropouts = {}
     by_trid = {r["trid"]: r for r in records}
     plot_ids = []
     rows = []
@@ -300,15 +323,19 @@ def summarise(vcf_path, thresholds_path, prefix, sample_name, min_support,
         if alleles and "." in tokens:
             flags.add("partial_genotype")
         called_idx = [a for a in tokens if a != "."]
-        homozygous = len(called_idx) >= 2 and len(set(called_idx)) == 1
+        heterozygous = len(alleles) >= 2 and len(set(called_idx)) >= 2
         dropout_no_call = False
-        if dropout in DROPOUT_NO_CALL:
+        if dropout == DROPOUT_FULL:
             dropout_no_call = True
-        elif dropout == "PhasingDropout":
-            if homozygous or len(alleles) < 2:
-                dropout_no_call = True
+        elif dropout in DROPOUT_HAPLOTYPE_FLAGS:
+            if heterozygous:
+                flags.add(DROPOUT_HAPLOTYPE_FLAGS[dropout])
             else:
-                flags.add("phasing_dropout")
+                dropout_no_call = True
+        elif not dropout_check:
+            flags.add("dropout_check_unavailable")
+            if alleles and not heterozygous and expected_ploidy(locus.get("chrom", ""), karyotype) == 2:
+                dropout_no_call = True
         if dropout_no_call:
             flags.add("possible_dropout")
         if (not alleles or "range_not_defined" in flags or "no_call" in statuses
@@ -368,6 +395,13 @@ def summarise(vcf_path, thresholds_path, prefix, sample_name, min_support,
         out.write(",".join(plot_ids) + NL)
 
 
+def write_versions(process):
+    """versions.yml for Nextflow: eval outputs are not allowed with a Python template."""
+    import platform
+    with open("versions.yml", "w") as out:
+        out.write(chr(34) + process + chr(34) + ":" + NL + "    python: " + platform.python_version() + NL)
+
+
 def main(argv):
     if len(argv) < 4:
         sys.stderr.write("usage: trgt_disease_summary.py <vcf> <thresholds.tsv> <prefix> <sample>"
@@ -383,4 +417,5 @@ def main(argv):
 if __name__ == "__main__":
     if len(sys.argv) > 1:
         sys.exit(main(sys.argv[1:]))
+    write_versions("${task.process}")
     sys.exit(main(["${vcf}", "${thresholds}", "${prefix}", "${meta.id}", "${min_support}", "${dropouts}", "${karyotype}"]))

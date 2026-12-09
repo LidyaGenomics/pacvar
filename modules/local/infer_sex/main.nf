@@ -16,7 +16,8 @@ process INFER_SEX {
     output:
     tuple val(meta), path("*.sex.tsv"), path("*.sex.json"), emit: report
     tuple val(meta), path("karyotype.txt")                , emit: karyotype
-    tuple val("${task.process}"), val('python'), eval("python3 -c 'import platform; print(platform.python_version())'"), emit: versions_python, topic: versions
+    // written by the Python template: Nextflow allows eval outputs only with Bash scripts
+    path("versions.yml"), emit: versions, topic: versions
 
     when:
     task.ext.when == null || task.ext.when
@@ -36,5 +37,9 @@ process INFER_SEX {
     printf 'sample\\tinferred_sex\\tkaryotype\\tsource\\n${meta.id}\\tundetermined\\t${karyo}\\tstub\\n' > ${prefix}.sex.tsv
     echo '{"sample": "${meta.id}", "karyotype": "${karyo}", "source": "stub"}' > ${prefix}.sex.json
     echo '${karyo}' > karyotype.txt
+    cat <<-END_VERSIONS > versions.yml
+    "${task.process}":
+        python: stub
+    END_VERSIONS
     """
 }

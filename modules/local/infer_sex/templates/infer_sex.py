@@ -12,7 +12,7 @@
 #
 # Writes <prefix>.sex.tsv and <prefix>.sex.json and prints the final karyotype (XX or XY) to
 # karyotype.txt. This file is a Nextflow template: no dollar signs or backslashes outside the
-# placeholder line at the bottom.
+# two placeholder lines at the bottom.
 
 import json
 import re
@@ -113,6 +113,13 @@ def infer(summary, sample, prefix, threshold, samplesheet_karyotype, samplesheet
     return result
 
 
+def write_versions(process):
+    """versions.yml for Nextflow: eval outputs are not allowed with a Python template."""
+    import platform
+    with open("versions.yml", "w") as out:
+        out.write(chr(34) + process + chr(34) + ":" + NL + "    python: " + platform.python_version() + NL)
+
+
 def main(argv):
     if len(argv) < 4:
         sys.stderr.write("usage: infer_sex.py <mosdepth.summary.txt> <sample> <prefix> <threshold> [karyotype] [sex]" + NL)
@@ -125,4 +132,5 @@ def main(argv):
 if __name__ == "__main__":
     if len(sys.argv) > 1:
         sys.exit(main(sys.argv[1:]))
+    write_versions("${task.process}")
     sys.exit(main(["${summary}", "${meta.id}", "${prefix}", "${threshold}", "${given_karyotype}", "${given_sex}"]))

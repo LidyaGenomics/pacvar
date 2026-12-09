@@ -1,4 +1,13 @@
 #!/usr/bin/env python3
+#
+# Lidya: PacBio find_trgt_dropouts.py 0.3.0, from PacificBiosciences/wdl-dockerfiles commit
+# 1d99ff2f731c2a934f35e7ac41424acc0bc652eb (docker/trgt/scripts), BSD-3-Clause-Clear, licence
+# in find_trgt_dropouts.LICENSE next to this file. Used as in HiFi-human-WGS-WDL v4.1.0.
+# It is a Nextflow module template, inlined into .command.sh, so it needs no bin/ directory
+# on the task's file system (k8s). Two edits for the template engine only, the code is
+# otherwise unchanged: every backslash is doubled (the engine halves them, so the rendered
+# script is the original), and the __main__ block at the bottom takes its arguments and its
+# output file from the process. No dollar signs outside that block.
 """
 Identify TRGT loci that are affected by haplotype-specific coverage dropouts.
 
@@ -69,7 +78,7 @@ def load_trgt_catalog(trbed: str, chrom: Optional[str] = None) -> Dict[str, Tand
     for line in fh:
       if not line.strip() or line.startswith('#'):
         continue
-      cols = line.rstrip('\n').split('\t')
+      cols = line.rstrip('\\n').split('\\t')
       if len(cols) < 4:
         logging.warning(f'Skipping malformed BED line: {line.rstrip()}')
         continue
@@ -93,7 +102,7 @@ def load_allosome_ploidy_bed(ploidy_bed: Optional[str] = None) -> Dict[Tuple[str
     for line in fh:
       if not line.strip() or line.startswith('#'):
         continue
-      cols = line.rstrip('\n').split('\t')
+      cols = line.rstrip('\\n').split('\\t')
       if len(cols) < 5:
         logging.warning(f'Skipping malformed ploidy BED line: {line.rstrip()}')
         continue
@@ -184,7 +193,7 @@ def compute_and_print_results(
 ) -> None:
   """Compute dropouts and write tab-delimited output to stdout."""
   print(
-    '\t'.join(
+    '\\t'.join(
       [
         'chrom',
         'start',
@@ -212,7 +221,7 @@ def compute_and_print_results(
     if not print_all and dropout == '' and fail == 0:
       continue
     print(
-      f'{tr.chrom}\t{tr.chrom_start}\t{tr.chrom_end}\t{tr.label}\t{ploidy}\t{hap1}\t{hap2}\t{unphased}\t{fail}\t{dropout}',
+      f'{tr.chrom}\\t{tr.chrom_start}\\t{tr.chrom_end}\\t{tr.label}\\t{ploidy}\\t{hap1}\\t{hap2}\\t{unphased}\\t{fail}\\t{dropout}',
       file=sys.stdout,
     )
 
@@ -238,4 +247,10 @@ def main(argv=None):
 
 
 if __name__ == '__main__':
-  main()
+  # Lidya: arguments from the TRGT_DROPOUTS process; stdout (the table) goes to the output
+  # file; versions.yml for Nextflow (eval outputs are not allowed with a Python template)
+  with open('versions.yml', 'w') as versions:
+    versions.write('"${task.process}":' + chr(10) + '    find_trgt_dropouts: ' + __version__ + chr(10)
+                   + '    pysam: ' + pysam.__version__ + chr(10))
+  sys.stdout = open('${prefix}.dropouts.txt', 'w')
+  main([${argv}])

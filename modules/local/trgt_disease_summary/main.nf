@@ -19,7 +19,8 @@ process TRGT_DISEASE_SUMMARY {
     output:
     tuple val(meta), path("*.disease_loci.tsv")         , emit: tsv
     tuple val(meta), path("*.disease_loci.plot_ids.txt"), emit: plot_ids
-    tuple val("${task.process}"), val('python'), eval("python3 -c 'import platform; print(platform.python_version())'"), emit: versions_python, topic: versions
+    // written by the Python template: Nextflow allows eval outputs only with Bash scripts
+    path("versions.yml"), emit: versions, topic: versions
 
     when:
     task.ext.when == null || task.ext.when
@@ -33,5 +34,9 @@ process TRGT_DISEASE_SUMMARY {
     """
     printf 'sample\\tkaryotype\\ttrid\\tgene\\tstatus\\n${meta.id}\\t${karyotype}\\tHD_HTT\\tHTT\\tnormal\\n' > ${prefix}.disease_loci.tsv
     echo 'HD_HTT,FXS_FMR1' > ${prefix}.disease_loci.plot_ids.txt
+    cat <<-END_VERSIONS > versions.yml
+    "${task.process}":
+        python: stub
+    END_VERSIONS
     """
 }

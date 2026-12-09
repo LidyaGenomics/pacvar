@@ -12,9 +12,9 @@ OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
 
 fail=0
-check() { # trid column expected
-    local trid="$1" col="$2" want="$3" got
-    got=$(awk -F'\t' -v t="$trid" -v c="$col" 'NR==1{for(i=1;i<=NF;i++) h[$i]=i; next} $(h["trid"])==t{print $(h[c])}' "$OUT/S1.disease_loci.tsv")
+check() { # trid column expected [table]
+    local trid="$1" col="$2" want="$3" table="${4:-$OUT/S1.disease_loci.tsv}" got
+    got=$(awk -F'\t' -v t="$trid" -v c="$col" 'NR==1{for(i=1;i<=NF;i++) h[$i]=i; next} $(h["trid"])==t{print $(h[c])}' "$table")
     if [ "$got" != "$want" ]; then
         echo "FAIL $trid $col: want '$want' got '$got'"; fail=1
     else
@@ -24,15 +24,16 @@ check() { # trid column expected
 
 # 1. Template must stay free of characters the Nextflow template engine would interpret.
 if grep -n '\\' "$SCRIPT"; then echo "FAIL: backslash in template"; fail=1; fi
-if grep -n '\$' "$SCRIPT" | grep -v '"\${vcf}", "\${thresholds}", "\${prefix}", "\${meta.id}", "\${min_support}", "\${dropouts}", "\${karyotype}"'; then
+if grep -n '\$' "$SCRIPT" | grep -v '"\${vcf}", "\${thresholds}", "\${prefix}", "\${meta.id}", "\${min_support}", "\${dropouts}", "\${karyotype}"' | grep -v 'write_versions("\${task.process}")'; then
     echo "FAIL: dollar sign outside the placeholder line"; fail=1
 fi
 
 # 2. Run as Nextflow would (placeholders filled in, no argv).
 sed -e "s#\${vcf}#$HERE/tiny.trgt.vcf#" -e "s#\${thresholds}#$TSV#" -e "s#\${prefix}#$OUT/S1#" \
     -e "s#\${meta.id}#S1#" -e "s#\${min_support}#2#" \
-    -e "s#\${dropouts}#$HERE/tiny.trgt.dropouts.txt#" -e "s#\${karyotype}#XX#" "$SCRIPT" > "$OUT/rendered.py"
-python3 "$OUT/rendered.py"
+    -e "s#\${dropouts}#$HERE/tiny.trgt.dropouts.txt#" -e "s#\${karyotype}#XX#" -e "s#\${task.process}#TRGT_DISEASE_SUMMARY#" "$SCRIPT" > "$OUT/rendered.py"
+(cd "$OUT" && python3 "$OUT/rendered.py")
+grep -q '^"TRGT_DISEASE_SUMMARY":' "$OUT/versions.yml" && echo "ok   versions.yml" || { echo "FAIL versions.yml"; fail=1; }
 
 rows=$(($(wc -l < "$OUT/S1.disease_loci.tsv") - 1))
 loci=$(($(wc -l < "$TSV") - 1))
@@ -79,6 +80,11 @@ check SCA7_ATXN7 flags low_support
 check FTDALS1_C9orf72 status no_call
 check FTDALS1_C9orf72 flags possible_dropout
 check FTDALS1_C9orf72 dropout HaplotypeDropout
+# haplotype dropout at a heterozygous call: both alleles seen, status kept (same rule as
+# phasing dropout)
+check CHNG3_MIR7-2 status full_mutation
+check CHNG3_MIR7-2 flags haplotype_dropout
+check CHNG3_MIR7-2 dropout HaplotypeDropout
 # phasing dropout: homozygous call = no_call, heterozygous call keeps its status
 check DM2_CNBP status no_call
 check DM2_CNBP flags possible_dropout
@@ -114,7 +120,15 @@ python3 "$SCRIPT" "$HERE/tiny.trgt.vcf" "$TSV" "$OUT/xy" S1 2 "$HERE/tiny.trgt.d
 got=$(awk -F'\t' 'NR==1{for(i=1;i<=NF;i++) h[$i]=i; next} $(h["trid"])=="FRAXE_AFF2"{print $(h["flags"])}' "$OUT/xy.disease_loci.tsv")
 [ -z "$got" ] && echo "ok   FRAXE_AFF2 XY flags = ''" || { echo "FAIL FRAXE_AFF2 XY flags '$got'"; fail=1; }
 
-# 5. no dropouts file: still runs (argv without the optional inputs)
+# 5. no dropouts table (TRGT_DROPOUTS failed): runs; heterozygous calls keep their status,
+#    calls that are not heterozygous at a diploid locus are no_call; every row is flagged
 python3 "$SCRIPT" "$HERE/tiny.trgt.vcf" "$TSV" "$OUT/nodrop" S1 2 && echo "ok   runs without a dropouts file"
+python3 "$SCRIPT" "$HERE/tiny.trgt.vcf" "$TSV" "$OUT/nodropxy" S1 2 "[]" XY
+check HD_HTT status full_mutation "$OUT/nodrop.disease_loci.tsv"
+check HD_HTT flags dropout_check_unavailable "$OUT/nodrop.disease_loci.tsv"
+check SCA1_ATXN1 status no_call "$OUT/nodrop.disease_loci.tsv"
+check SCA1_ATXN1 flags dropout_check_unavailable,matched_by_coordinates,possible_dropout "$OUT/nodrop.disease_loci.tsv"
+check SBMA_AR status full_mutation "$OUT/nodropxy.disease_loci.tsv"
+check SBMA_AR flags dropout_check_unavailable "$OUT/nodropxy.disease_loci.tsv"
 
 [ "$fail" -eq 0 ] && echo "PASS" || { echo "FAILED"; exit 1; }

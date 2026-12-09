@@ -15,14 +15,15 @@ check() { # file column expected
 }
 
 if grep -n '\\' "$SCRIPT"; then echo "FAIL: backslash in template"; fail=1; fi
-if grep -n '\$' "$SCRIPT" | grep -v '"\${summary}", "\${meta.id}", "\${prefix}", "\${threshold}", "\${given_karyotype}", "\${given_sex}"'; then
+if grep -n '\$' "$SCRIPT" | grep -v '"\${summary}", "\${meta.id}", "\${prefix}", "\${threshold}", "\${given_karyotype}", "\${given_sex}"' | grep -v 'write_versions("\${task.process}")'; then
     echo "FAIL: dollar sign outside the placeholder line"; fail=1
 fi
 
 # male, inferred (rendered as Nextflow would, no argv)
 sed -e "s#\${summary}#$HERE/male.mosdepth.summary.txt#" -e "s#\${meta.id}#M1#" -e "s#\${prefix}#M1#" \
-    -e "s#\${threshold}#0.1#" -e "s#\${given_karyotype}##" -e "s#\${given_sex}##" "$SCRIPT" > rendered.py
+    -e "s#\${threshold}#0.1#" -e "s#\${given_karyotype}##" -e "s#\${given_sex}##" -e "s#\${task.process}#INFER_SEX#" "$SCRIPT" > rendered.py
 python3 rendered.py
+grep -q '^"INFER_SEX":' versions.yml && echo "ok   versions.yml" || { echo "FAIL versions.yml"; fail=1; }
 check M1.sex.tsv inferred_sex MALE
 check M1.sex.tsv karyotype XY
 check M1.sex.tsv source inferred

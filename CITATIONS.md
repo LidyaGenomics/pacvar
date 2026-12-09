@@ -58,7 +58,7 @@
 
   > Pacific Biosciences. TRGT: Tandem repeat genotyping tool for PacBio long-read sequencing data.
 
-- [find_trgt_dropouts.py](https://github.com/PacificBiosciences/wdl-dockerfiles/blob/1d99ff2f731c2a934f35e7ac41424acc0bc652eb/docker/trgt/scripts/find_trgt_dropouts.py) 0.3.0 (TRGT coverage dropouts, BSD-3-Clause-Clear, copy in `bin/` with its licence)
+- [find_trgt_dropouts.py](https://github.com/PacificBiosciences/wdl-dockerfiles/blob/1d99ff2f731c2a934f35e7ac41424acc0bc652eb/docker/trgt/scripts/find_trgt_dropouts.py) 0.3.0 (TRGT coverage dropouts, BSD-3-Clause-Clear, copy as a module template in `modules/local/trgt_dropouts/templates/` with its licence)
 
   > Pacific Biosciences. wdl-dockerfiles, used by HiFi-human-WGS-WDL.
 
