@@ -90,6 +90,23 @@ genome: 'GATK.GRCh38'
 
 You can also generate such `YAML`/`JSON` files via [nf-core/launch](https://nf-co.re/launch).
 
+### Tool versions (PacBio HiFi-human-WGS-WDL v4.1.0)
+
+The PacBio tools follow the versions of PacBio HiFi-human-WGS-WDL v4.1.0, or a newer bug-fix
+release:
+
+| Tool        | pacvar  | WDL v4.1.0 | Note                                                                 |
+| ----------- | ------- | ---------- | -------------------------------------------------------------------- |
+| pbmm2       | 26.2.99 | 26.2.99    | `--preset HIFI --strip-tags HP,PS,PC`                                |
+| mosdepth    | 0.3.14  | 0.3.14     | summary format unchanged (sex inference)                             |
+| DeepVariant | 1.10.0  | 1.10.0     |                                                                      |
+| sawfish     | 2.3.1   | 2.3.1      | discover ~4 GiB peak on 30x (72 GiB with 2.2.0)                      |
+| HiPhase     | 1.7.1   | 1.7.0      | 1.7.1 only fixes duplicate `@PG` IDs                                 |
+| TRGT        | 5.1.0   | 5.1.0      |                                                                      |
+| Paraphase   | 4.1.0   | 4.1.0      |                                                                      |
+| pb-StarPhase | 2.3.0  | 2.2.0      | newer database (20261030)                                            |
+| MitorSaw    | 0.2.14  | 0.2.13     |                                                                      |
+
 ### Pharmacogenomics database (pb-StarPhase)
 
 pb-StarPhase needs its database, which the bioconda image does not contain. Download the file

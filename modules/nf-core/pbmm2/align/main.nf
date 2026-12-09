@@ -5,8 +5,8 @@ process PBMM2_ALIGN {
 
     conda "${moduleDir}/environment.yml"
     container "${ workflow.containerEngine in ['singularity', 'apptainer'] && !task.ext.singularity_pull_docker_container ?
-        'https://community-cr-prod.seqera.io/docker/registry/v2/blobs/sha256/86/8678f70f464a6afd39f737c492a6e7d627ee7bb8a9cf54fe5008b564834084b5/data':
-        'community.wave.seqera.io/library/pbmm2:26.2.0--37598eea709c00f6' }"
+        'https://depot.galaxyproject.org/singularity/pbmm2:26.2.99--h9ee0642_0':
+        'biocontainers/pbmm2:26.2.99--h9ee0642_0' }"
 
     input:
     tuple val(meta), path(bam)

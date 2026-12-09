@@ -31,7 +31,7 @@ fi
 # pbmerge) are mirrored too, so turning them on never fails on an image pull.
 IMAGES=(
     # alignment, sorting
-    "community.wave.seqera.io/library/pbmm2:26.2.0--37598eea709c00f6"
+    "quay.io/biocontainers/pbmm2:26.2.99--h9ee0642_0"
     "community.wave.seqera.io/library/htslib_samtools:1.23.1--5b6bb4ede7e612e5"
     "quay.io/biocontainers/lima:2.12.0--h9ee0642_1"
     "quay.io/biocontainers/pbtk:3.1.1--h9ee0642_0"
@@ -39,11 +39,11 @@ IMAGES=(
     "docker.io/google/deepvariant:1.10.0"
     "community.wave.seqera.io/library/gatk4_gcnvkernel:edb12e4f0bf02cd3"
     # structural variants and copy number
-    "community.wave.seqera.io/library/sawfish:2.2.0--430c21f2b465b4f7"
+    "community.wave.seqera.io/library/sawfish:2.3.1--1e964dca544b9188"
     "community.wave.seqera.io/library/pbsv:2.11.0--c85e7f17330a07c9"
     "community.wave.seqera.io/library/hificnv:1.0.1--b7e433ac6789e2d2"
     # phasing, methylation, repeats, fiber-seq
-    "community.wave.seqera.io/library/hiphase:1.6.0--f83f7bc3314ef63b"
+    "quay.io/biocontainers/hiphase:1.7.1--h9ee0642_0"
     "quay.io/biocontainers/pb-cpg-tools:3.0.0--h9ee0642_0"
     "community.wave.seqera.io/library/trgt:5.1.0--66e3b26326e566e7"
     "quay.io/biocontainers/fibertools-rs:0.7.1--h3b373d1_0"
@@ -68,7 +68,7 @@ IMAGES=(
     "community.wave.seqera.io/library/fastqc:0.13.0--b342db7b694c9af4"
     "community.wave.seqera.io/library/multiqc:1.35--c17fb751507e9dfc"
     "quay.io/biocontainers/samtools:1.21--h50ea8bc_0"
-    "quay.io/biocontainers/mosdepth:0.3.8--hd299d5a_0"
+    "community.wave.seqera.io/library/htslib_mosdepth_gzip:4108dd38be84e40a"
     "community.wave.seqera.io/library/coreutils_grep_gzip_lbzip2_pruned:838ba80435a629f8"
 )
 

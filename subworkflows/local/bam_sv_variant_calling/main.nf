@@ -78,10 +78,8 @@ workflow BAM_SV_VARIANT_CALLING {
             [[:], []]
         )
 
+        // sawfish 2.3.1 modules report their version on the `versions` topic
         ch_raw_sv_vcf = SAWFISH_JOINTCALL.out.vcf
-
-        ch_versions = ch_versions.mix(SAWFISH_DISCOVER.out.versions.first())
-        ch_versions = ch_versions.mix(SAWFISH_JOINTCALL.out.versions.first())
     }
 
     // Lidya: keep primary contigs only (chr1-22, X, Y, M; list in conf/modules.config),

@@ -77,7 +77,7 @@ Note:
 
 </details>
 
-[pbmm2](https://github.com/PacificBiosciences/pbmm2) aligns PacBio HiFi reads to a reference genome using a minimap2-based algorithm optimized for long reads.
+[pbmm2](https://github.com/PacificBiosciences/pbmm2) aligns PacBio HiFi reads to a reference genome using a minimap2-based algorithm optimized for long reads. pbmm2 26.2.99 runs with `--preset HIFI --strip-tags HP,PS,PC`, as PacBio HiFi-human-WGS-WDL v4.1.0: haplotags from an earlier phasing of the input are removed, so the haplotagged BAM only carries HiPhase's tags from this run.
 
 ### SAMTools
 
@@ -173,10 +173,13 @@ Note:
   - `contig.alignment.bam.csi`: CSI index for the contig alignment BAM.
   - `run.stats.json`: Summary statistics from the joint-call run.
   - `sawfish.log`: Detailed log file from the joint-call step.
+  - `samples/<sample>/depth.bw`, `gc_bias_corrected_depth.bw`: Per-sample depth tracks.
+  - `samples/<sample>/copynum.bedgraph`, `copynum.summary.json`: Per-sample copy-number segments and summary.
+  - `samples/<sample>/maf.bw`: Per-sample minor-allele-frequency track (only when the SNV VCF was given to discover).
 
 </details>
 
-[Sawfish](https://github.com/PacificBiosciences/sawfish) is a joint structural variant (SV) and copy number variant (CNV) caller for mapped HiFi sequencing reads. It uses a two-step workflow: a per-sample **discover** step that identifies SV candidates through local haplotype assembly, followed by a **joint-call** step that merges, genotypes, and integrates SV and CNV calls across one or more samples.
+[Sawfish](https://github.com/PacificBiosciences/sawfish) (2.3.1, as PacBio HiFi-human-WGS-WDL v4.1.0) is a joint structural variant (SV) and copy number variant (CNV) caller for mapped HiFi sequencing reads. It uses a two-step workflow: a per-sample **discover** step that identifies SV candidates through local haplotype assembly, followed by a **joint-call** step that merges, genotypes, and integrates SV and CNV calls across one or more samples.
 
 ### HiPhase
 
@@ -194,7 +197,7 @@ Note:
 
 </details>
 
-[HiPhase](https://github.com/PacificBiosciences/HiPhase) jointly phases all available small and structural variant calls from PacBio HiFi sequencing data in one invocation, generating separate phased VCFs and one haplotagged BAM for downstream haplotype-aware analyses.
+[HiPhase](https://github.com/PacificBiosciences/HiPhase) (1.7.1; WDL v4.1.0 uses 1.7.0, 1.7.1 only fixes duplicate `@PG` IDs on re-haplotagged input) jointly phases all available small and structural variant calls from PacBio HiFi sequencing data in one invocation, generating separate phased VCFs and one haplotagged BAM for downstream haplotype-aware analyses.
 
 ### tabix
 

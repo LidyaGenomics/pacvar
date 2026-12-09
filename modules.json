@@ -83,7 +83,8 @@
                     "hiphase": {
                         "branch": "master",
                         "git_sha": "32d9d7b17b837f68b7f3916f53bfa90d1b434fdd",
-                        "installed_by": ["modules"]
+                        "installed_by": ["modules"],
+                        "patch": "modules/nf-core/hiphase/hiphase.diff"
                     },
                     "lima": {
                         "branch": "master",
@@ -93,6 +94,11 @@
                     "mitorsaw/haplotype": {
                         "branch": "master",
                         "git_sha": "fdf16d9e6fc320e625cc9804cd790c99a5a75289",
+                        "installed_by": ["modules"]
+                    },
+                    "mosdepth": {
+                        "branch": "master",
+                        "git_sha": "4bb3a64846ec51065b2b275b813ce27f8afae10c",
                         "installed_by": ["modules"]
                     },
                     "multiqc": {
@@ -113,7 +119,8 @@
                     "pbmm2/align": {
                         "branch": "master",
                         "git_sha": "82ba6390c1ed742177d64895b64b179ab3473452",
-                        "installed_by": ["modules"]
+                        "installed_by": ["modules"],
+                        "patch": "modules/nf-core/pbmm2/align/pbmm2-align.diff"
                     },
                     "pbsv/call": {
                         "branch": "master",
@@ -144,12 +151,12 @@
                     },
                     "sawfish/discover": {
                         "branch": "master",
-                        "git_sha": "61cd0d3823f5596e86f09d55d21f96c871845d19",
+                        "git_sha": "b9eb9d591f5362b7c638c56d2ab1c0dfbb9b118c",
                         "installed_by": ["modules"]
                     },
                     "sawfish/jointcall": {
                         "branch": "master",
-                        "git_sha": "61cd0d3823f5596e86f09d55d21f96c871845d19",
+                        "git_sha": "fa83358d7adfe8f05dc36537409cacfd5293ea59",
                         "installed_by": ["modules"]
                     },
                     "tabix/bgzip": {

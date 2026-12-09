@@ -177,8 +177,8 @@ workflow PACVAR {
 
     // No capture BED: PacBio runs here are WGS.
     // MOSDEPTH also feeds sex inference below, so it is not best-effort any more.
-    MOSDEPTH(bam_bai_ch.map { meta, bam, bai -> [meta, bam, bai, []] }, fasta)
-    ch_versions = ch_versions.mix(MOSDEPTH.out.versions)
+    // mosdepth 0.3.14 module: version on the `versions` topic; no quantize labels.
+    MOSDEPTH(bam_bai_ch.map { meta, bam, bai -> [meta, bam, bai, []] }, fasta, [])
     ch_multiqc_files = ch_multiqc_files.mix(MOSDEPTH.out.global_txt.collect { it[1] })
     ch_multiqc_files = ch_multiqc_files.mix(MOSDEPTH.out.summary_txt.collect { it[1] })
 
