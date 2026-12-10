@@ -173,6 +173,10 @@ workflow PIPELINE_COMPLETION {
 
         completionSummary(monochrome_logs)
 
+        // Lidya failure model (3.1.2): failed branch rows name the failed task with its exit
+        // code and work-dir hash (from failed_tasks.tsv, written by the branch errorStrategy).
+        fillBranchStatusFailures(outdir)
+
         // Lidya failure model (FAILURE_MODEL.md 3.1.2): on a core failure the status rows never
         // reach writeBranchStatus, so write the core row here (branch_status.tsv is always
         // written) with the failed step, exit code and work-dir hash.
@@ -224,7 +228,7 @@ def optionalStepStatus(expected, output, step) {
 //           or blocked; blocked_by names it) | not_requested (--skip_* or static config)
 // Branch steps are `ignore`d on failure (conf/modules.config), so a failed step leaves no
 // output; the status says which branch is missing and why. Exit code and work-dir hash are
-// not known here: pacbio_service reads them from the execution trace.
+// not known here: fillBranchStatusFailures adds them when the run completes.
 //
 // samples:   [meta] per sample
 // output:    [meta, ...] per sample whose step finished
@@ -301,7 +305,8 @@ def kivviBranchCoverageNote(rows, mean_cov, min_cov) {
 //
 // Lidya: <outdir>/pipeline_info/<id>.branch_status.tsv from the status rows, header first,
 // rows sorted. Columns: branch step status blocked_by exit task_hash detail (exit and
-// task_hash are '.' here; pacbio_service fills them from the execution trace).
+// task_hash are '.' here; fillBranchStatusFailures sets them, and the failed task as step, in
+// the completion handler).
 //
 def writeBranchStatus(rows, outdir) {
     return rows
@@ -312,6 +317,88 @@ def writeBranchStatus(rows, outdir) {
         .groupTuple()
         .map { id, lines -> ["${id}.branch_status.tsv", (['branch\tstep\tstatus\tblocked_by\texit\ttask_hash\tdetail'] + lines.sort()).join('\n') + '\n'] }
         .collectFile(storeDir: "${outdir}/pipeline_info")
+}
+
+//
+// Lidya failure model (3.1.2): the branch of a failed task, by its process name (simple name or
+// the full path for subworkflow steps). Same table as pacbio_service pacvar_outputs.PROCESS_BRANCH.
+//
+def failedTaskBranch(String full) {
+    def simple = full.tokenize(':') ? full.tokenize(':')[-1] : full
+    def table = [
+        [/.*:VCF_ANNOTATE_ENSEMBLVEP_SNP:.*/, 'vep_snv'],
+        [/.*:VCF_ANNOTATE_ENSEMBLVEP_SV:.*/, 'vep_sv'],
+        [/.*:VCF_ANNOTATE_ENSEMBLVEP_CNV:.*/, 'vep_cnv'],
+        [/^HIFICNV$/, 'hificnv'],
+        [/^PBCPGTOOLS_.*$/, 'pbcpgtools'],
+        [/.*:BAM_M6A_ADDNUCLEOSOMES_FIBERTOOLS:.*|^FIBERTOOLSRS_.*$/, 'fibertools'],
+        [/^(DEEPVARIANT_.*|GATK4_HAPLOTYPECALLER)$/, 'snv'],
+        [/.*:BAM_SV_VARIANT_CALLING:.*|^(SAWFISH_.*|PBSV_.*|VCF_STRIP_NUL)$/, 'sv'],
+        [/^HIPHASE$/, 'phasing'],
+        [/^METHBAT_PILEUP$/, 'methylation'],
+        [/^METHBAT_PROFILE$/, 'methylation_profile'],
+        [/^TRGT_PLOT$/, 'repeats_plots'],
+        [/.*:REPEAT_CHARACTERIZATION:.*|^(TRGT_.*|SAMTOOLS_(SORT|INDEX)_TRGT)$/, 'repeats'],
+        [/^KIVVI_KIV2$/, 'kivvi_kiv2'],
+        [/^KIVVI_D4Z4$/, 'kivvi_d4z4'],
+        [/^PARAPHASE$/, 'paralogs'],
+        [/^MITORSAW_HAPLOTYPE$/, 'mito'],
+        [/^PBSTARPHASE_DIPLOTYPE$/, 'pgx'],
+        [/^PHARMCAT$/, 'pgx_pharmcat'],
+        [/^(FASTQC|SAMTOOLS_STATS|SAMTOOLS_FLAGSTAT|BCFTOOLS_STATS|MULTIQC)$/, 'qc'],
+    ]
+    def hit = table.find { pair -> simple ==~ pair[0] || full ==~ pair[0] }
+    return hit ? hit[1] : null
+}
+
+//
+// Lidya failure model (3.1.2): fill the failed rows of every <id>.branch_status.tsv with the
+// failed task (step = the process that failed, not the branch's last step), its exit code and
+// its work-dir hash, from <outdir>/pipeline_info/failed_tasks.tsv (one line per ignored task,
+// written by the branch errorStrategy in conf/modules.config: name, exit, hash). A row whose
+// step failed without a task (a missing configured input) keeps '.'. Never raises (a
+// completion handler); pacbio_service still reads the execution trace when a row has no hash.
+//
+def fillBranchStatusFailures(outdir) {
+    try {
+        def info_dir = file("${outdir}/pipeline_info")
+        def record = file("${outdir}/pipeline_info/failed_tasks.tsv")
+        if (!record.exists()) {
+            return
+        }
+        def tasks = record.readLines().findAll { line -> line.trim() }.collect { line ->
+            def cols = line.split('\t', -1)
+            def name = cols[0]
+            def full = name.contains(' (') ? name.substring(0, name.indexOf(' (')) : name
+            def tag = name.contains(' (') && name.endsWith(')') ? name.substring(name.indexOf(' (') + 2, name.length() - 1) : ''
+            [full: full, simple: full.tokenize(':')[-1], tag: tag, branch: failedTaskBranch(full),
+             exit: cols.size() > 1 && cols[1] ? cols[1] : '.', hash: cols.size() > 2 && cols[2] ? cols[2] : '.']
+        }
+        info_dir.listFiles().findAll { f -> f.name.endsWith('.branch_status.tsv') }.each { status ->
+            def id = status.name - '.branch_status.tsv'
+            def lines = status.readLines()
+            def changed = false
+            def out = lines.collect { line ->
+                def cols = line.split('\t', -1)
+                if (cols.size() < 7 || cols[2] != 'failed' || (cols[4] != '.' && cols[5] != '.')) {
+                    return line
+                }
+                def mine = tasks.findAll { t -> t.branch == cols[0] && (t.tag == id || t.tag == 'pacvar') }
+                def task = mine.find { t -> t.simple == cols[1] } ?: (mine ? mine[0] : null)
+                if (!task) {
+                    return line
+                }
+                changed = true
+                return ([cols[0], task.simple, cols[2], cols[3], task.exit, task.hash] + cols[6..-1]).join('\t')
+            }
+            if (changed) {
+                status.text = out.join('\n') + '\n'
+            }
+        }
+    }
+    catch (Exception e) {
+        log.error "Could not add the failed tasks to branch_status.tsv: ${e.message}"
+    }
 }
 
 //
