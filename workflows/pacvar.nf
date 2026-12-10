@@ -549,7 +549,8 @@ workflow PACVAR {
         // Lidya: methylation with MethBat, as in PacBio HiFi-human-WGS-WDL v4.1.0 (which
         // replaced pb-CpG-tools with it in v4.0.0): pileup of 5mC and 5hmC, haplotype-resolved,
         // on the HiPhase haplotagged BAM, then `methbat profile` over CpG islands. Runs next to
-        // pb-CpG-tools, which stays on (the Genesus methylation UI reads its output).
+        // pb-CpG-tools by default; the k8s profile turns pb-CpG-tools off (Genesus converts the
+        // MethBat pileup into the per-site files its methylation screen reads).
         // Without HiPhase the pileup has Total rows only (no hap1 / hap2); the status row says
         // so. Optional: retried once, then ignored; the profile runs only for samples whose
         // pileup succeeded. Published under <outdir>/methbat/.

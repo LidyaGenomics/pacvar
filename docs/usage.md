@@ -108,7 +108,7 @@ release:
 | PharmCAT    | 3.4.0   | removed    | WDL v3.3.1 method (2.15.4 there); owner decision 2026-12-09         |
 | MitorSaw    | 0.2.14  | 0.2.13     |                                                                      |
 | Kivvi       | 1.1.0   | 1.1.0      | `kiv2` and `d4z4`; VCF bgzipped and indexed                          |
-| MethBat     | 1.2.0   | 1.1.0      | pileup and CpG-island profile; pb-CpG-tools 3.0.0 also kept          |
+| MethBat     | 1.2.0   | 1.1.0      | pileup and CpG-island profile; pb-CpG-tools 3.0.0 kept (off in k8s)  |
 
 ### TRGT repeat catalog
 
@@ -234,8 +234,11 @@ are not used. The reference and BAM must use `chr##` contig names.
 
 PacBio HiFi-human-WGS-WDL v4.1.0 scores methylation with MethBat (`methbat pileup` then
 `methbat profile` on CpG islands). pacvar runs MethBat 1.2.0 (`--skip_methbat` to turn it off)
-and keeps pb-CpG-tools 3.0.0 on as well (`--skip_cpg` to turn that off), because the Genesus
-methylation UI reads the pb-CpG-tools output. Both run on the HiPhase haplotagged BAM; without
+and, by default, pb-CpG-tools 3.0.0 as well (`--skip_cpg` to turn that off). The `k8s` profile
+runs MethBat only (`skip_cpg = true`): Genesus (pacbio_service `run_pacbio_methylation`)
+converts the MethBat 5mC pileup into the pb-CpG-tools `combined` / `hap1` / `hap2` files its
+methylation screen reads, and runs pb-CpG-tools itself only when the MethBat pileup is missing.
+Both run on the HiPhase haplotagged BAM; without
 phasing MethBat writes combined (`Total`) values only. The profile uses the GRCh38 CpG islands
 in `assets/methbat/` unless `--methbat_regions` names another regions TSV. MethBat 1.2.0 instead
 of the WDL's 1.1.0: the pileup is the same; 1.2.0 only changes how `methbat profile` computes

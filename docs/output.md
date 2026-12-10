@@ -606,9 +606,10 @@ The `aligned_bam_to_cpg_scores` tool from [pb-CpG-tools](https://github.com/Paci
 </details>
 
 [MethBat](https://github.com/PacificBiosciences/MethBat) 1.2.0 is the methylation step of
-PacBio HiFi-human-WGS-WDL v4.1.0, which replaced pb-CpG-tools with it in v4.0.0. pacvar runs it
-next to pb-CpG-tools: `pbcpgtools/` is unchanged and still on by default, because the Genesus
-methylation UI reads it; moving the UI to MethBat is a downstream change.
+PacBio HiFi-human-WGS-WDL v4.1.0, which replaced pb-CpG-tools with it in v4.0.0. By default
+pacvar runs it next to pb-CpG-tools (`pbcpgtools/` is unchanged). The `k8s` profile runs MethBat
+only: Genesus converts `<sample>.methbat.5mC.bed.gz` into the pb-CpG-tools per-site layout its
+methylation screen reads, so `pbcpgtools/` is not written there unless `--skip_cpg false`.
 
 `methbat pileup` runs on the HiPhase haplotagged BAM with the WDL settings: 5mC and 5hmC (6mA
 skipped), MAPQ at least 1, at least 4 reads per site, 20 bp trimmed from each read end, phase
