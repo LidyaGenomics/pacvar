@@ -59,9 +59,15 @@ workflow BAM_SV_VARIANT_CALLING {
             }
         ch_sorted_bam_bai = ch_sawfish_input.bam_bai
 
+        // Lidya: FASTA and its .fai together (see the module input note)
+        ch_fasta_with_fai = fasta
+            .combine(fasta_fai)
+            .map { meta_fasta, fasta_file, meta_fai, fai_file -> [meta_fasta, fasta_file, fai_file] }
+            .first()
+
         SAWFISH_DISCOVER(
             ch_sorted_bam_bai,
-            fasta,
+            ch_fasta_with_fai,
             ch_sawfish_input.expected_cn,
             ch_sawfish_input.maf,
             cnv_excluded_regions

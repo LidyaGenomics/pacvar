@@ -12,7 +12,10 @@ process SAWFISH_DISCOVER {
 
     input:
     tuple val(meta), path(bam), path(bai)
-    tuple val(meta2), path(fasta)
+    // Lidya: the .fai is staged next to the FASTA. Without it the tool builds the index in the
+    // task dir at run time; with several threads one thread can read the half-written file
+    // (sawfish otherwise also loads the whole reference into memory).
+    tuple val(meta2), path(fasta), path(fai)
     tuple val(meta3), path(expected_cn_bed)
     tuple val(meta4), path(maf_vcf)
     tuple val(meta5), path(cnv_exclude_regions_bed)

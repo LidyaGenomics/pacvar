@@ -342,7 +342,7 @@ workflow PACVAR {
         if (!params.skip_paraphase) {
             PARAPHASE(
                 bam_bai_ch,
-                fasta,
+                fasta_with_fai_ch,
                 [[:], []]  // no custom region config: Paraphase's built-in GRCh38 regions
             )
             ch_optional_status = ch_optional_status

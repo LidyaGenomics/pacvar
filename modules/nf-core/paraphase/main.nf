@@ -13,7 +13,10 @@ process PARAPHASE {
 
     input:
     tuple val(meta), path(bam), path(bai)
-    tuple val(meta2), path(fasta)
+    // Lidya: the .fai is staged next to the FASTA. Without it the tool builds the index in the
+    // task dir at run time; with several threads one thread can read the half-written file
+    // (Paraphase crashed this way on staging, 2026-12-10, exit 139).
+    tuple val(meta2), path(fasta), path(fai)
     tuple val(meta3), path(config)
 
     output:
