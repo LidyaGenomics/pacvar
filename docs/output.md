@@ -471,17 +471,21 @@ Lidya addition (clinical safety). pb-StarPhase types most genes from the small-v
 alone. A VCF without a record at a gene means "no variant" and "no reads" alike, so StarPhase
 reports the reference diplotype (`*1/*1`, which PharmCAT turns into "Normal metabolizer") for a
 gene that was never sequenced. Only CYP2D6 and HLA, typed from the BAM, say `NO_READS`. The
-gate measures every StarPhase gene in the haplotagged BAM and says whether a call there can
-be trusted:
+gate measures every VCF-typed StarPhase gene in the haplotagged BAM and says whether a call
+there can be trusted:
 
 1. `MOSDEPTH_PGX`: mosdepth `--by assets/pgx/starphase_genes.hg38.bed --thresholds <pgx_min_depth>`
    (exact per-base depth, no `--fast-mode`; default read filter: unmapped, secondary, QC-fail
    and duplicate reads excluded, MAPQ 0 kept, the same reads `samtools bedcov` counts for the
    PharmCAT position filter). The regions are the MANE v1.5 Select transcript spans (exons and
-   introns) of the 35 StarPhase genes, MT-RNR1 from rCRS; source and regeneration in
-   `assets/pgx/README.md`. HLA-DRB3 and HLA-DRB4 exist on GRCh38 alternate loci only, which the
-   primary-assembly BAM does not have; they are `not_gated` (StarPhase types them from the HLA
-   reads and reports `NO_READS` or `./.` itself).
+   introns) of the 23 StarPhase genes typed from the small-variant VCF, MT-RNR1 from rCRS;
+   source and regeneration in `assets/pgx/README.md`. CYP2D6 and the 11 HLA genes are
+   `not_gated`: StarPhase types them from the reads and reports `NO_READS` or `./.` itself when it
+   cannot. For CYP2D6 a depth gate would be wrong, not only redundant: StarPhase calls the `*5`
+   whole-gene deletion from the reads, so a `*5/*5` sample (Poor Metabolizer) has almost no reads
+   over the CYP2D6 span and a `*5` carrier (`*4/*5`, Poor Metabolizer) about half the depth, and
+   the gate would turn those calls into "not assessable". HLA-DRB3 and HLA-DRB4 are also on
+   GRCh38 alternate loci only, which the primary-assembly BAM does not have.
 2. `PGX_COVERAGE_GATE`: a gene is **callable** when its mean depth is at least
    `--pgx_min_mean_depth` (default 10) **and** at least `--pgx_min_fraction` (default 0.9) of
    its bases have `--pgx_min_depth` (default 10) or more reads. Otherwise it is **not
@@ -501,8 +505,8 @@ than typed from a thin hemizygous pileup.
 
 What follows from a not-callable gene: PharmCAT does not receive its StarPhase diplotype as an
 outside call (see [PharmCAT](#pharmcat) step 4), and libra shows the gene as not assessable,
-never with a phenotype, whatever StarPhase or PharmCAT wrote for it. CYP2D6 / HLA `NO_READS`
-calls are unchanged (StarPhase's own no-call). The gate is part of the `pgx` branch: a gate
+never with a phenotype, whatever StarPhase or PharmCAT wrote for it. CYP2D6 and HLA are not
+gated: their calls, deletions and `NO_READS` no-calls are StarPhase's own, unchanged. The gate is part of the `pgx` branch: a gate
 failure (a StarPhase gene in neither asset file, a missing mosdepth region) fails `pgx`, and
 `pgx_pharmcat` is then blocked; no StarPhase result is delivered without its gate file.
 

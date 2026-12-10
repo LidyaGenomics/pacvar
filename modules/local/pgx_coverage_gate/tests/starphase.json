@@ -1,6 +1,7 @@
 {"pbstarphase_version": "2.3.0", "database_metadata": {}, "gene_details": {
  "CYP2C19": {"diplotypes": [{"diplotype": "*1/*1"}]},
- "CYP2D6": {"diplotypes": [{"diplotype": "NO_READS/NO_READS"}]},
+ "CYP2C9": {"diplotypes": [{"diplotype": "*1/*1"}]},
+ "CYP2D6": {"diplotypes": [{"diplotype": "*5/*5"}]},
  "NAT2": {"diplotypes": [{"diplotype": "*1/*1"}]},
  "VKORC1": {"diplotypes": [{"diplotype": "*1/*1"}]},
  "HLA-DRB3": {"diplotypes": [{"diplotype": "./."}]}}}

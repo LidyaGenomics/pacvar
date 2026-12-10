@@ -11,8 +11,10 @@
 #   callable = yes  when mean depth >= min_mean_depth AND the fraction of gene bases at
 #                   >= min_depth reads is >= min_fraction
 #   callable = no   otherwise (the reason names the failed condition and the numbers)
-#   callable = not_gated  for the genes listed in starphase_genes_not_gated.tsv (not on the
-#                   GRCh38 primary assembly; StarPhase types them from reads and says NO_READS)
+#   callable = not_gated  for the genes listed in starphase_genes_not_gated.tsv: CYP2D6 and HLA,
+#                   which StarPhase types from the reads and says NO_READS itself. CYP2D6 must
+#                   not be gated: StarPhase calls the *5 whole-gene deletion from the reads, so a
+#                   *5/*5 (or *4/*5) Poor Metabolizer has no (or half) depth over the gene.
 #
 # Defaults 10x / 10x / 0.9 (docs/output.md "PGx coverage gate" gives the reasoning).
 #

@@ -1,3 +1,13 @@
 #gene	reason
+CYP2D6	typed from the reads by pb-StarPhase across the CYP2D6/CYP2D7 locus, which calls the *5 whole-gene deletion, duplications and hybrids itself; a *5/*5 sample has almost no reads over the gene and a *5 carrier half the depth, so a depth gate would hide real Poor Metabolizer calls; StarPhase reports NO_READS when it cannot type the gene
+HLA-A	typed from the reads by pb-StarPhase (HLA consensus typing, not from the small-variant VCF); it reports NO_READS or ./. itself when it cannot type the gene, so a depth gate adds nothing
+HLA-B	typed from the reads by pb-StarPhase (HLA consensus typing, not from the small-variant VCF); it reports NO_READS or ./. itself when it cannot type the gene, so a depth gate adds nothing
+HLA-C	typed from the reads by pb-StarPhase (HLA consensus typing, not from the small-variant VCF); it reports NO_READS or ./. itself when it cannot type the gene, so a depth gate adds nothing
+HLA-DPA1	typed from the reads by pb-StarPhase (HLA consensus typing, not from the small-variant VCF); it reports NO_READS or ./. itself when it cannot type the gene, so a depth gate adds nothing
+HLA-DPB1	typed from the reads by pb-StarPhase (HLA consensus typing, not from the small-variant VCF); it reports NO_READS or ./. itself when it cannot type the gene, so a depth gate adds nothing
+HLA-DQA1	typed from the reads by pb-StarPhase (HLA consensus typing, not from the small-variant VCF); it reports NO_READS or ./. itself when it cannot type the gene, so a depth gate adds nothing
+HLA-DQB1	typed from the reads by pb-StarPhase (HLA consensus typing, not from the small-variant VCF); it reports NO_READS or ./. itself when it cannot type the gene, so a depth gate adds nothing
+HLA-DRB1	typed from the reads by pb-StarPhase (HLA consensus typing, not from the small-variant VCF); it reports NO_READS or ./. itself when it cannot type the gene, so a depth gate adds nothing
+HLA-DRB5	typed from the reads by pb-StarPhase (HLA consensus typing, not from the small-variant VCF); it reports NO_READS or ./. itself when it cannot type the gene, so a depth gate adds nothing
 HLA-DRB3	HLA-DRB3 is on a GRCh38 alternate locus only (NT_113891.3), not in the primary-assembly BAM; pb-StarPhase types it from the HLA reads itself (NO_READS or ./. when it cannot)
 HLA-DRB4	HLA-DRB4 is on a GRCh38 alternate locus only (NT_167247.2), not in the primary-assembly BAM; pb-StarPhase types it from the HLA reads itself (NO_READS or ./. when it cannot)

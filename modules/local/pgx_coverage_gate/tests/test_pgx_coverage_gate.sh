@@ -30,7 +30,7 @@ sed -e "s#\${starphase_json}#$HERE/starphase.json#" -e "s#\${bed}#$HERE/genes.be
 python3 rendered.py 2> err.txt
 grep -q '^"PGX_COVERAGE_GATE":' versions.yml && echo "ok   versions.yml" || { echo "FAIL versions.yml"; fail=1; }
 T=S1.pgx_coverage.tsv
-[ "$(wc -l < $T | tr -d ' ')" = 6 ] && echo "ok   6 lines (header + 5 genes)" || { echo "FAIL line count"; fail=1; }
+[ "$(wc -l < $T | tr -d ' ')" = 7 ] && echo "ok   7 lines (header + 6 genes)" || { echo "FAIL line count"; fail=1; }
 [ "$(sed -n 2p $T | cut -f1)" = CYP2C19 ] && echo "ok   StarPhase order" || { echo "FAIL order"; fail=1; }
 check $T NAT2 callable yes
 check $T NAT2 reason .
@@ -40,19 +40,22 @@ check $T CYP2C19 mean_depth 0.00
 check $T CYP2C19 reason "mean depth 0.0x is under 10.0x; 0.0% of the gene has 10 or more reads, under 90%"
 check $T VKORC1 callable no
 check $T VKORC1 reason "50.0% of the gene has 10 or more reads, under 90%"
-check $T CYP2D6 callable no
-check $T CYP2D6 reason "mean depth 8.0x is under 10.0x"
-check $T CYP2D6 fraction_at_min_depth 0.9276
+check $T CYP2C9 callable no
+check $T CYP2C9 reason "mean depth 8.0x is under 10.0x"
+check $T CYP2C9 fraction_at_min_depth 0.9276
+# CYP2D6 *5/*5 (no reads over the gene by definition) is StarPhase's own read-based call: not gated
+check $T CYP2D6 callable not_gated
+check $T CYP2D6 mean_depth .
 check $T HLA-DRB3 callable not_gated
 check $T HLA-DRB3 reason "alternate locus only"
-grep -q 'not callable (low coverage): CYP2C19, CYP2D6, VKORC1' err.txt && echo "ok   stderr names the genes" || { echo "FAIL stderr"; cat err.txt; fail=1; }
+grep -q 'not callable (low coverage): CYP2C19, CYP2C9, VKORC1' err.txt && echo "ok   stderr names the genes" || { echo "FAIL stderr"; cat err.txt; fail=1; }
 
 # a StarPhase gene with no region and no reason fails (exit 1)
 printf '#gene\treason\n' > empty.tsv
 if python3 "$SCRIPT" "$HERE/starphase.json" "$HERE/genes.bed" empty.tsv "$HERE/s.regions.bed.gz" "$HERE/s.thresholds.bed.gz" S2 10 10 0.9 2> err2.txt; then
     echo "FAIL: unknown gene passed"; fail=1
 else
-    grep -q 'without a gate region or a not-gated reason: HLA-DRB3' err2.txt && echo "ok   unknown gene fails" || { echo "FAIL message"; cat err2.txt; fail=1; }
+    grep -q 'without a gate region or a not-gated reason: CYP2D6, HLA-DRB3' err2.txt && echo "ok   unknown gene fails" || { echo "FAIL message"; cat err2.txt; fail=1; }
 fi
 [ ! -e S2.pgx_coverage.tsv ] && echo "ok   no TSV on failure" || { echo "FAIL TSV written on failure"; fail=1; }
 
@@ -68,5 +71,31 @@ fi
 ASSETS="$(cd "$HERE/../../../../assets/pgx" && pwd)"
 n=$( (cut -f4 "$ASSETS/starphase_genes.hg38.bed"; grep -v '^#' "$ASSETS/starphase_genes_not_gated.tsv" | cut -f1) | sort -u | wc -l | tr -d ' ')
 [ "$n" = 35 ] && echo "ok   assets list 35 genes" || { echo "FAIL assets list $n genes"; fail=1; }
+
+# the shipped assets never gate the read-typed genes (CYP2D6, HLA): StarPhase calls the CYP2D6 *5
+# deletion from the reads, so a *5/*5 or *4/*5 Poor Metabolizer has no or half depth over CYP2D6
+if cut -f4 "$ASSETS/starphase_genes.hg38.bed" | grep -E '^(CYP2D6|HLA-)'; then
+    echo "FAIL: CYP2D6 / HLA in the gated BED"; fail=1
+else
+    echo "ok   CYP2D6 / HLA not in the gated BED"
+fi
+for dip in '*5/*5' '*4/*5'; do
+    # every gated gene at 30x; mosdepth has no CYP2D6 row at all (not measured), whatever its depth
+    awk -F'\t' -v OFS='\t' '{print $1,$2,$3,$4,"30.00"}' "$ASSETS/starphase_genes.hg38.bed" | gzip > a.regions.bed.gz
+    { printf '#chrom\tstart\tend\tregion\t10X\n'; awk -F'\t' -v OFS='\t' '{print $1,$2,$3,$4,$3-$2}' "$ASSETS/starphase_genes.hg38.bed"; } | gzip > a.thresholds.bed.gz
+    python3 - "$ASSETS" "$dip" > a.json <<'PY'
+import json, sys
+genes = [l.split()[3] for l in open(sys.argv[1] + "/starphase_genes.hg38.bed") if l.strip()]
+genes += [l.split()[0] for l in open(sys.argv[1] + "/starphase_genes_not_gated.tsv") if l.strip() and not l.startswith("#")]
+details = {g: {"diplotypes": [{"diplotype": "*1/*1"}]} for g in genes}
+details["CYP2D6"] = {"diplotypes": [{"diplotype": sys.argv[2]}]}
+print(json.dumps({"pbstarphase_version": "2.3.0", "gene_details": details}))
+PY
+    python3 "$SCRIPT" a.json "$ASSETS/starphase_genes.hg38.bed" "$ASSETS/starphase_genes_not_gated.tsv" a.regions.bed.gz a.thresholds.bed.gz A 10 10 0.9 2> errA.txt \
+        || { echo "FAIL shipped assets run ($dip)"; cat errA.txt; fail=1; }
+    check A.pgx_coverage.tsv CYP2D6 callable not_gated
+    check A.pgx_coverage.tsv HLA-B callable not_gated
+    [ "$(awk -F'\t' '$11=="no"' A.pgx_coverage.tsv | wc -l | tr -d ' ')" = 0 ] && echo "ok   $dip: no gene not callable" || { echo "FAIL $dip: a gene not callable"; fail=1; }
+done
 
 exit $fail
