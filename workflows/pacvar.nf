@@ -544,6 +544,8 @@ workflow PACVAR {
                 vep_cache,
                 []
             )
+            // Lidya failure model: an ignored VEP failure gets a status row (never silent).
+            ch_branch_status = ch_branch_status.mix(branchStatus(ch_samples, VCF_ANNOTATE_ENSEMBLVEP_SNP.out.vcf_tbi.map { row -> [row[0] - row[0].subMap('file_name'), row[1]] }, 'vep_snv', 'ENSEMBLVEP_VEP', phasing_upstream))
         }
 
         // Annotate SVs only after the combined HiPhase stage has completed.
@@ -561,6 +563,7 @@ workflow PACVAR {
                 vep_cache,
                 []
             )
+            ch_branch_status = ch_branch_status.mix(branchStatus(ch_samples, VCF_ANNOTATE_ENSEMBLVEP_SV.out.vcf_tbi.map { row -> [row[0] - row[0].subMap('file_name'), row[1]] }, 'vep_sv', 'ENSEMBLVEP_VEP', phasing_upstream))
         }
 
         if (!params.skip_hificnv) {
@@ -597,6 +600,10 @@ workflow PACVAR {
             )
             ch_versions = ch_versions.mix(BAM_CNV_VARIANT_CALLING.out.versions)
             ch_cnv_vcf = BAM_CNV_VARIANT_CALLING.out.vcf_indexed.map { meta, vcf, _tbi -> [meta, vcf] }
+            // Lidya failure model: HiFiCNV is not a Genesus source (sawfish is); its ignored
+            // failure still gets a status row so it is never silent when turned on.
+            st_hificnv = branchStatus(ch_samples, ch_cnv_vcf.map { row -> [row[0] - row[0].subMap('file_name'), row[1]] }, 'hificnv', 'HIFICNV', phasing_upstream)
+            ch_branch_status = ch_branch_status.mix(st_hificnv)
 
             if (!params.skip_ensemblvep) {
                 VCF_ANNOTATE_ENSEMBLVEP_CNV (
@@ -608,6 +615,7 @@ workflow PACVAR {
                     vep_cache,
                     []
                 )
+                ch_branch_status = ch_branch_status.mix(branchStatus(ch_samples, VCF_ANNOTATE_ENSEMBLVEP_CNV.out.vcf_tbi.map { row -> [row[0] - row[0].subMap('file_name'), row[1]] }, 'vep_cnv', 'ENSEMBLVEP_VEP', [st_hificnv]))
             }
         }
 
@@ -621,6 +629,9 @@ workflow PACVAR {
                 )
 
             ch_versions = ch_versions.mix(PBCPGTOOLS_ALIGNEDBAMTOCPGSCORES.out.versions)
+            // Lidya failure model: pb-CpG-tools is not the Genesus methylation source (MethBat
+            // is); its ignored failure still gets a status row.
+            ch_branch_status = ch_branch_status.mix(branchStatus(ch_samples, PBCPGTOOLS_ALIGNEDBAMTOCPGSCORES.out.combined_bed.map { row -> [row[0] - row[0].subMap('file_name'), row[1]] }, 'pbcpgtools', 'PBCPGTOOLS_ALIGNEDBAMTOCPGSCORES', phasing_upstream))
         }
 
         //
@@ -840,6 +851,8 @@ workflow PACVAR {
                 fiberseq_bam_ch,
                 !params.skip_m6A_predict
             )
+            // Lidya failure model: status row for the ignored fibertools steps.
+            ch_branch_status = ch_branch_status.mix(branchStatus(ch_samples, BAM_M6A_ADDNUCLEOSOMES_FIBERTOOLS.out.nuc_bed.map { row -> [row[0] - row[0].subMap('file_name'), row[1]] }, 'fibertools', 'FIBERTOOLSRS_EXTRACT_NUC', phasing_upstream))
         }
     }
 

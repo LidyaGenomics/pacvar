@@ -173,6 +173,10 @@ workflow PIPELINE_COMPLETION {
 
         completionSummary(monochrome_logs)
 
+        // Lidya failure model (FAILURE_MODEL.md 3.1.2): on a core failure the status rows never
+        // reach writeBranchStatus, so write the core row here (branch_status.tsv is always
+        // written) with the failed step, exit code and work-dir hash.
+        writeCoreFailureStatus(outdir)
     }
 
     workflow.onError {
@@ -303,6 +307,71 @@ def writeBranchStatus(rows, outdir) {
         .groupTuple()
         .map { id, lines -> ["${id}.branch_status.tsv", (['branch\tstep\tstatus\tblocked_by\texit\ttask_hash\tdetail'] + lines.sort()).join('\n') + '\n'] }
         .collectFile(storeDir: "${outdir}/pipeline_info")
+}
+
+//
+// Lidya failure model: the core failure row, from the run's error report. Core steps map to
+// the core branch they belong to (INFER_SEX -> karyotype, the others -> alignment); a step
+// outside the branch list (it ends the run by the default rule) is reported under `core`.
+// Returns [step, exit, task_hash, detail].
+//
+def coreFailureInfo(String report) {
+    def proc = (report =~ /Error executing process > '([^']+)'/)
+    def full = proc.find() ? proc.group(1) : ''
+    def step = full ? full.tokenize(' ')[0].tokenize(':')[-1] : 'unknown'
+    def code = (report =~ /exit status \((-?\d+)\)/)
+    def exit = code.find() ? code.group(1) : '.'
+    def work = (report =~ /\/work\/([0-9a-f]{2})\/([0-9a-f]{6,})/)
+    def hash = work.find() ? "${work.group(1)}/${work.group(2).substring(0, 6)}".toString() : '.'
+    def detail = (report =~ /Caused by:\s*\n\s*([^\n]+)/)
+    def text = detail.find() ? detail.group(1).trim() : (report.readLines().find { line -> line.trim() } ?: 'run failed')
+    return [step, exit, hash, text.replaceAll(/[\t\r\n]+/, ' ').take(300)]
+}
+
+def coreFailureBranch(String step) {
+    if (step == 'INFER_SEX') { return 'karyotype' }
+    if (step in ['PBMM2_ALIGN', 'SAMTOOLS_SORT', 'SAMTOOLS_INDEX', 'MOSDEPTH', 'LIMA', 'PBTK_PBMERGE']) { return 'alignment' }
+    return 'core'
+}
+
+//
+// Lidya failure model: <outdir>/pipeline_info/<id>.branch_status.tsv for each sample of the
+// sample sheet whose file was not written (the run ended on a core failure), with the core
+// row only; the branch rows of an ended run are unknown. Never raises (a completion handler).
+//
+def writeCoreFailureStatus(outdir) {
+    if (workflow.success) {
+        return
+    }
+    try {
+        def report = (workflow.errorReport ?: workflow.errorMessage ?: '').toString()
+        def info = coreFailureInfo(report)
+        def header = 'branch\tstep\tstatus\tblocked_by\texit\ttask_hash\tdetail'
+        def row = "${coreFailureBranch(info[0])}\t${info[0]}\tfailed\t\t${info[1]}\t${info[2]}\t${info[3]}".toString()
+        def info_dir = file("${outdir}/pipeline_info")
+        info_dir.mkdirs()
+        def ids = []
+        if (params.input && file(params.input).exists()) {
+            def lines = file(params.input).readLines().findAll { line -> line.trim() }
+            if (lines) {
+                def cols = lines[0].split(',').collect { col -> col.trim() }
+                def idx = cols.indexOf('sample')
+                if (idx >= 0) {
+                    ids = lines.drop(1).collect { line -> line.split(',', -1)[idx].trim() }.findAll { id -> id }.unique()
+                }
+            }
+        }
+        ids.each { id ->
+            def status = file("${outdir}/pipeline_info/${id}.branch_status.tsv")
+            if (!status.exists()) {
+                status.text = header + '\n' + row + '\n'
+            }
+        }
+        file("${outdir}/pipeline_info/core_failure.tsv").text = header + '\n' + row + '\n'
+    }
+    catch (Exception e) {
+        log.error "Could not write the core failure status: ${e.message}"
+    }
 }
 
 //
