@@ -189,8 +189,9 @@ workflow PIPELINE_COMPLETION {
 */
 //
 // Lidya: status rows for optional analyses (Paraphase, MitorSaw, pb-StarPhase, PharmCAT, TRGT dropouts,
-// TRGT plots, Kivvi later). Those steps retry once and are then ignored (conf/modules.config),
-// so an ignored failure leaves no output: a sample that was expected but wrote nothing failed.
+// TRGT plots, Kivvi later). Kept for one release for pacbio_service pins that read
+// optional_failures.tsv; branch_status.tsv (branchStatus below) replaces it and tells a failed
+// step from one whose input branch failed.
 // expected: [meta] per sample the step ran for; output: [meta, ...] per sample that finished.
 // Returns [meta, step, status (ok | failed), detail].
 //
@@ -202,8 +203,106 @@ def optionalStepStatus(expected, output, step) {
         .map { meta, step_name, status ->
             status
                 ? [meta, step_name, 'ok', '']
-                : [meta, step_name, 'failed', 'failed after one retry and was ignored; see the execution trace']
+                : [meta, step_name, 'failed', 'no output: the step failed or its input step did not finish; see <id>.branch_status.tsv']
         }
+}
+
+//
+// Lidya failure model (pacbio_build/design/FAILURE_MODEL.md section 3.1.2): one status row per
+// sample, branch and step for <outdir>/pipeline_info/<id>.branch_status.tsv.
+// Row: [meta, branch, step, status, blocked_by, detail]
+//   status: ok | failed (the step ran and wrote nothing) | blocked (an input branch is failed
+//           or blocked; blocked_by names it) | not_requested (--skip_* or static config)
+// Branch steps are `ignore`d on failure (conf/modules.config), so a failed step leaves no
+// output; the status says which branch is missing and why. Exit code and work-dir hash are
+// not known here: pacbio_service reads them from the execution trace.
+//
+// samples:   [meta] per sample
+// output:    [meta, ...] per sample whose step finished
+// upstreams: list of status-row channels of the branches this step reads; an upstream row
+//            that is failed / blocked makes this row blocked (not_requested upstreams do not
+//            block: that is the static configuration, reported on its own row)
+//
+def branchStatus(samples, output, branch, step, upstreams = []) {
+    def ch = samples.map { meta -> [meta, []] }
+    upstreams.each { up ->
+        ch = ch
+            .join(up.map { row -> [row[0], row[3] in ['failed', 'blocked'] ? row[1] : ''] }, remainder: true)
+            .filter { row -> row[1] != null }
+            .map { meta, blocked, up_branch -> [meta, up_branch ? (blocked + [up_branch]).unique() : blocked] }
+    }
+    return ch
+        .join(output.map { row -> [row[0], 'done'] }, remainder: true)
+        .filter { row -> row[1] != null }
+        .map { meta, blocked, done ->
+            done
+                ? [meta, branch, step, 'ok', '', '']
+                : blocked
+                    ? [meta, branch, step, 'blocked', blocked.join(','), "not run: input branch ${blocked.join(',')} did not finish".toString()]
+                    : [meta, branch, step, 'failed', '', 'the step failed and wrote no output (branch isolated, run continued)']
+        }
+}
+
+//
+// Lidya: status rows for a branch that was not requested (--skip_* or static configuration).
+//
+def branchNotRequested(samples, branch, step, reason) {
+    return samples.map { meta -> [meta, branch, step, 'not_requested', '', reason] }
+}
+
+//
+// Lidya: status rows for a branch whose configured input is missing (a catalog or database
+// path that does not exist). The branch fails; the rest of the run goes on (no substitute file).
+//
+def branchConfigFailed(samples, branch, step, detail) {
+    return samples.map { meta -> [meta, branch, step, 'failed', '', detail] }
+}
+
+//
+// Lidya: replace the status of the rows whose sample is in `metas` ([meta] channel).
+//
+def branchStatusOverride(rows, metas, status, detail) {
+    return rows
+        .map { row -> [row[0], row] }
+        .join(metas.map { meta -> [meta, true] }, remainder: true)
+        .filter { row -> row[1] != null }
+        .map { _meta, row, hit -> hit ? row[0..2] + [status, '', detail] : row }
+}
+
+//
+// Lidya: add `note` to the detail of the ok rows.
+//
+def branchStatusNote(rows, note) {
+    return rows.map { row -> row[3] == 'ok' && note ? row[0..4] + [note] : row }
+}
+
+//
+// Lidya: Kivvi low-coverage note on an ok branch row (see kivviCoverageNote).
+//
+def kivviBranchCoverageNote(rows, mean_cov, min_cov) {
+    return rows
+        .join(mean_cov)
+        .map { meta, branch, step, status, blocked, detail, cov ->
+            status == 'ok' && cov != null && cov < min_cov
+                ? [meta, branch, step, status, blocked, "low_coverage: mean depth ${String.format('%.1f', cov)}x is under the ${min_cov}x Kivvi needs; treat the copy number as low confidence".toString()]
+                : [meta, branch, step, status, blocked, detail]
+        }
+}
+
+//
+// Lidya: <outdir>/pipeline_info/<id>.branch_status.tsv from the status rows, header first,
+// rows sorted. Columns: branch step status blocked_by exit task_hash detail (exit and
+// task_hash are '.' here; pacbio_service fills them from the execution trace).
+//
+def writeBranchStatus(rows, outdir) {
+    return rows
+        .map { meta, branch, step, status, blocked, detail ->
+            def clean = (detail ?: '').toString().replaceAll(/[\t\r\n]+/, ' ')
+            [meta.id, "${branch}\t${step}\t${status}\t${blocked ?: ''}\t.\t.\t${clean}".toString()]
+        }
+        .groupTuple()
+        .map { id, lines -> ["${id}.branch_status.tsv", (['branch\tstep\tstatus\tblocked_by\texit\ttask_hash\tdetail'] + lines.sort()).join('\n') + '\n'] }
+        .collectFile(storeDir: "${outdir}/pipeline_info")
 }
 
 //

@@ -13,6 +13,13 @@ include { optionalStepStatus     } from '../subworkflows/local/utils_nfcore_pacv
 include { optionalStepNotRun     } from '../subworkflows/local/utils_nfcore_pacvar_pipeline'
 include { mosdepthMeanCoverage   } from '../subworkflows/local/utils_nfcore_pacvar_pipeline'
 include { kivviCoverageNote      } from '../subworkflows/local/utils_nfcore_pacvar_pipeline'
+include { branchStatus           } from '../subworkflows/local/utils_nfcore_pacvar_pipeline'
+include { branchNotRequested     } from '../subworkflows/local/utils_nfcore_pacvar_pipeline'
+include { branchConfigFailed     } from '../subworkflows/local/utils_nfcore_pacvar_pipeline'
+include { branchStatusOverride   } from '../subworkflows/local/utils_nfcore_pacvar_pipeline'
+include { branchStatusNote       } from '../subworkflows/local/utils_nfcore_pacvar_pipeline'
+include { kivviBranchCoverageNote } from '../subworkflows/local/utils_nfcore_pacvar_pipeline'
+include { writeBranchStatus      } from '../subworkflows/local/utils_nfcore_pacvar_pipeline'
 
 /*
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -89,6 +96,12 @@ workflow PACVAR {
     // Lidya: [meta, step, ok|failed|not_run, detail] for the optional analyses; written to
     // <outdir>/pipeline_info/<id>.optional_failures.tsv at the end
     ch_optional_status = channel.empty()
+    // Lidya failure model: [meta, branch, step, status, blocked_by, detail] per sample, written
+    // to <outdir>/pipeline_info/<id>.branch_status.tsv (pacbio_build/design/FAILURE_MODEL.md).
+    // Core steps (alignment, sort, index, mosdepth, sex) end the run on failure; every other
+    // step is a branch step: its failure is ignored, recorded here, and only the steps that
+    // read its output stop (each reported as blocked).
+    ch_branch_status = channel.empty()
 
     // demultiplexing
     if (!params.skip_demultiplexing) {
@@ -189,6 +202,12 @@ workflow PACVAR {
     ch_versions = ch_versions.mix(SAMTOOLS_FLAGSTAT.out.versions)
     ch_multiqc_files = ch_multiqc_files.mix(SAMTOOLS_FLAGSTAT.out.flagstat.collect { it[1] })
 
+    ch_branch_status = ch_branch_status
+        .mix(ch_samples.map { meta -> [meta, 'alignment', 'SAMTOOLS_INDEX', 'ok', '', ''] })
+        .mix(branchStatus(ch_samples, FASTQC.out.zip.map { meta, zip -> [meta - meta.subMap('type'), zip] }.groupTuple(), 'qc', 'FASTQC'))
+        .mix(branchStatus(ch_samples, SAMTOOLS_STATS.out.stats, 'qc', 'SAMTOOLS_STATS'))
+        .mix(branchStatus(ch_samples, SAMTOOLS_FLAGSTAT.out.flagstat, 'qc', 'SAMTOOLS_FLAGSTAT'))
+
     // No capture BED: PacBio runs here are WGS.
     // MOSDEPTH also feeds sex inference below, so it is not best-effort any more.
     // mosdepth 0.3.14 module: version on the `versions` topic; no quantize labels.
@@ -229,6 +248,7 @@ workflow PACVAR {
     else {
         INFER_SEX(MOSDEPTH.out.summary_txt, params.max_norm_female_chry_depth)
         ch_karyotype = INFER_SEX.out.karyotype.map { meta, karyotype_file -> [meta, karyotype_file.text.trim()] }
+        ch_branch_status = ch_branch_status.mix(branchStatus(ch_samples, INFER_SEX.out.karyotype, 'karyotype', 'INFER_SEX'))
     }
 
     // XX or XY expected-copy-number BED per sample, by karyotype. It is the ploidy BED for
@@ -249,27 +269,25 @@ workflow PACVAR {
     // Catalog: --trgt_catalog, a genome-wide catalog: adotto_strchive_v2.29.1 (PacBio WDL
     // v4.1.0 recipe with STRchive v2.29.1, assets/repeats/build_trgt_catalog.sh) or PacBio's
     // adotto_strchive_20250827 (assets/repeats/fetch_trgt_catalog.sh); docs/usage.md.
-    // Without it, or when the file is not there (the
-    // k8s profile names a PVC path that may not be staged yet), the shipped 82-locus STRchive
-    // v2.29.1 disease catalog is used, with a warning. meta.genome_wide sizes TRGT_GENOTYPE.
+    // Without --trgt_catalog (non-k8s profiles, tests) the shipped 82-locus STRchive v2.29.1
+    // disease catalog is the configured catalog. A configured catalog that does not exist is a
+    // `repeats` branch failure (TRGT does not run): never a substitute catalog (owner rule R1,
+    // FAILURE_MODEL.md 3.1.4). Same for a missing thresholds file. meta.genome_wide sizes
+    // TRGT_GENOTYPE.
     def shipped_trgt_catalog = file("${projectDir}/assets/repeats/STRchive-disease-loci.v2.29.1.hg38.TRGT.bed", checkIfExists: true)
-    def trgt_catalog_file = shipped_trgt_catalog
-    // why the shipped catalog was used: a trgt_catalog not_run row in optional_failures.tsv
-    def trgt_catalog_fallback = "no --trgt_catalog: used the shipped 82-locus STRchive v2.29.1 disease catalog"
-    if (params.trgt_catalog) {
-        def given_catalog = file(params.trgt_catalog)
-        if (given_catalog.exists()) {
-            trgt_catalog_file = given_catalog
-        }
-        else {
-            trgt_catalog_fallback = "genome-wide catalog ${params.trgt_catalog} not found: used the shipped 82-locus STRchive v2.29.1 disease catalog".toString()
-        }
-        if (!given_catalog.exists() && (!params.skip_trgt || params.workflow == 'repeat')) {
-            log.warn("TRGT catalog ${params.trgt_catalog} not found: using the shipped 82-locus STRchive disease catalog instead (assets/repeats/build_trgt_catalog.sh builds the genome-wide one, see docs/usage.md).")
-        }
+    def trgt_catalog_file = params.trgt_catalog ? file(params.trgt_catalog) : shipped_trgt_catalog
+    def trgt_thresholds_file = file(params.trgt_disease_thresholds ?: "${projectDir}/assets/repeats/disease_loci_thresholds.hg38.tsv")
+    def trgt_config_error = ''
+    if (!trgt_catalog_file.exists()) {
+        trgt_config_error = "catalog not found: ${params.trgt_catalog}".toString()
+    }
+    else if (params.workflow == 'wgs' && !trgt_thresholds_file.exists()) {
+        trgt_config_error = "disease thresholds not found: ${params.trgt_disease_thresholds}".toString()
+    }
+    if (trgt_config_error && (!params.skip_trgt || params.workflow == 'repeat')) {
+        log.warn("TRGT not run (repeats branch failed): ${trgt_config_error}")
     }
     def trgt_catalog_ch = channel.value([[id: trgt_catalog_file.name, genome_wide: trgt_catalog_file != shipped_trgt_catalog], trgt_catalog_file])
-    def trgt_thresholds_file = file(params.trgt_disease_thresholds ?: "${projectDir}/assets/repeats/disease_loci_thresholds.hg38.tsv", checkIfExists: true)
 
     //if whole genome sequencing call CNV and SV call the WGS workflow + phase
     if (params.workflow == 'wgs') {
@@ -295,6 +313,16 @@ workflow PACVAR {
 
             //join the bam and bai and vcf based off the meta id (ensure correct order)
             bam_bai_vcf_snp_ch = bam_bai_ch.join(BAM_SNP_VARIANT_CALLING.out.vcf_ch)
+
+            st_snv = branchStatus(ch_samples, BAM_SNP_VARIANT_CALLING.out.vcf_ch, 'snv',
+                params.snv_caller == 'gatk4' ? 'GATK4_HAPLOTYPECALLER' : 'DEEPVARIANT_RUNDEEPVARIANT')
+            ch_branch_status = ch_branch_status
+                .mix(st_snv)
+                .mix(branchStatus(ch_samples, BCFTOOLS_STATS.out.stats, 'qc', 'BCFTOOLS_STATS', [st_snv]))
+        }
+        else {
+            st_snv = branchNotRequested(ch_samples, 'snv', 'DEEPVARIANT_RUNDEEPVARIANT', '--skip_snp')
+            ch_branch_status = ch_branch_status.mix(st_snv)
         }
 
         if (!params.skip_sv) {
@@ -328,7 +356,16 @@ workflow PACVAR {
 
             ch_versions = ch_versions.mix(BAM_SV_VARIANT_CALLING.out.versions)
 
+            // sawfish reads the DeepVariant VCF as its MAF source: no SNV calls, no sawfish
+            // (running it without the MAF would be a different method)
+            st_sv = branchStatus(ch_samples, BAM_SV_VARIANT_CALLING.out.vcf_ch, 'sv',
+                params.sv_caller == 'sawfish' ? 'SAWFISH_JOINTCALL' : 'PBSV_CALL',
+                (params.sv_caller == 'sawfish' && !params.skip_snp) ? [st_snv] : [])
         }
+        else {
+            st_sv = branchNotRequested(ch_samples, 'sv', 'SAWFISH_JOINTCALL', '--skip_sv')
+        }
+        ch_branch_status = ch_branch_status.mix(st_sv)
 
         //
         // Lidya: paralogous / segmental-duplication genes with Paraphase, as in PacBio
@@ -345,16 +382,22 @@ workflow PACVAR {
                 fasta_with_fai_ch,
                 [[:], []]  // no custom region config: Paraphase's built-in GRCh38 regions
             )
+            ch_paraphase_regions = PARAPHASE.out.failed_regions.flatMap { meta, failed ->
+                failed.readLines()
+                    .findAll { line -> line.trim() }
+                    .collect { line -> [meta, line.trim().replaceAll(/\s+/, ' ')] }
+            }
             ch_optional_status = ch_optional_status
                 .mix(optionalStepStatus(ch_samples, PARAPHASE.out.json, 'paraphase'))
-                .mix(PARAPHASE.out.failed_regions.flatMap { meta, failed ->
-                    failed.readLines()
-                        .findAll { line -> line.trim() }
-                        .collect { line -> [meta, 'paraphase_region', 'failed', line.trim().replaceAll(/\s+/, ' ')] }
-                })
+                .mix(ch_paraphase_regions.map { meta, line -> [meta, 'paraphase_region', 'failed', line] })
+            // per-region failures: rows of the paralogs branch (the branch stays ok for the others)
+            ch_branch_status = ch_branch_status
+                .mix(branchStatus(ch_samples, PARAPHASE.out.json, 'paralogs', 'PARAPHASE'))
+                .mix(ch_paraphase_regions.map { meta, line -> [meta, 'paralogs_region', 'PARAPHASE', 'failed', '', line] })
         }
         else {
             ch_optional_status = ch_optional_status.mix(optionalStepNotRun(ch_samples, 'paraphase', '--skip_paraphase'))
+            ch_branch_status = ch_branch_status.mix(branchNotRequested(ch_samples, 'paralogs', 'PARAPHASE', '--skip_paraphase'))
         }
 
         //
@@ -370,9 +413,11 @@ workflow PACVAR {
                 false   // no debug output
             )
             ch_optional_status = ch_optional_status.mix(optionalStepStatus(ch_samples, MITORSAW_HAPLOTYPE.out.vcf, 'mitorsaw'))
+            ch_branch_status = ch_branch_status.mix(branchStatus(ch_samples, MITORSAW_HAPLOTYPE.out.vcf, 'mito', 'MITORSAW_HAPLOTYPE'))
         }
         else {
             ch_optional_status = ch_optional_status.mix(optionalStepNotRun(ch_samples, 'mitorsaw', '--skip_mitorsaw'))
+            ch_branch_status = ch_branch_status.mix(branchNotRequested(ch_samples, 'mito', 'MITORSAW_HAPLOTYPE', '--skip_mitorsaw'))
         }
 
         //
@@ -400,15 +445,25 @@ workflow PACVAR {
             ch_optional_status = ch_optional_status
                 .mix(kivviCoverageNote(optionalStepStatus(ch_samples, ch_kivvi_vcf.filter { row -> row[1] == 'kiv2' }, 'kivvi_kiv2'), ch_mean_cov, 25))
                 .mix(kivviCoverageNote(optionalStepStatus(ch_samples, ch_kivvi_vcf.filter { row -> row[1] == 'd4z4' }, 'kivvi_d4z4'), ch_mean_cov, 30))
+            ch_branch_status = ch_branch_status
+                .mix(kivviBranchCoverageNote(branchStatus(ch_samples, ch_kivvi_vcf.filter { row -> row[1] == 'kiv2' }, 'kivvi_kiv2', 'KIVVI_KIV2'), ch_mean_cov, 25))
+                .mix(kivviBranchCoverageNote(branchStatus(ch_samples, ch_kivvi_vcf.filter { row -> row[1] == 'd4z4' }, 'kivvi_d4z4', 'KIVVI_D4Z4'), ch_mean_cov, 30))
         }
         else {
             ch_optional_status = ch_optional_status
                 .mix(optionalStepNotRun(ch_samples, 'kivvi_kiv2', '--skip_kivvi'))
                 .mix(optionalStepNotRun(ch_samples, 'kivvi_d4z4', '--skip_kivvi'))
+            ch_branch_status = ch_branch_status
+                .mix(branchNotRequested(ch_samples, 'kivvi_kiv2', 'KIVVI_KIV2', '--skip_kivvi'))
+                .mix(branchNotRequested(ch_samples, 'kivvi_d4z4', 'KIVVI_D4Z4', '--skip_kivvi'))
         }
 
         // Co-phase all available SNV and SV calls in a single HiPhase invocation.
         hiphase_enabled = !params.skip_phase && (!params.skip_snp || !params.skip_sv)
+        // Configuration that runs methylation / repeats / PGx without phasing is static
+        // (--skip_phase); the status rows say so. A HiPhase FAILURE never falls back to the
+        // unphased BAM: those steps are then blocked by `phasing`.
+        def unphased_note = hiphase_enabled ? '' : 'unphased by configuration (--skip_phase)'
         if (!params.skip_trgt && !hiphase_enabled) {
             log.warn("TRGT runs without HiPhase (--skip_phase, or no SNV and no SV calls): the spanning reads carry no haplotags, so the dropout check reports PhasingDropout at every covered diploid locus and every call at those loci in repeats/<id>.disease_loci.tsv becomes no_call (strict dropout rule). Keep phasing on for the repeats panel.")
         }
@@ -425,7 +480,13 @@ workflow PACVAR {
             }
 
             if (!params.skip_sv) {
-                hiphase_input_ch = hiphase_input_ch.join(BAM_SV_VARIANT_CALLING.out.vcf_ch)
+                // FAILURE_MODEL.md 3.1.3 (owner decision O-F2): a sample whose SV branch failed
+                // is phased on its SNV calls only (HiPhase takes any number of --vcf inputs).
+                // The join still waits for the SV branch to finish; co_phased_sv records it.
+                hiphase_input_ch = hiphase_input_ch
+                    .join(BAM_SV_VARIANT_CALLING.out.vcf_ch.map { meta, vcf, tbi -> [meta, [vcf, tbi]] }, remainder: true)
+                    .filter { row -> row.size() == 6 && row[1] != null }
+                    .map { meta, bam, bai, snv, snv_index, sv -> [meta, bam, bai, snv, snv_index, sv ? sv[0] : [], sv ? sv[1] : []] }
             }
             else {
                 hiphase_input_ch = hiphase_input_ch.map { meta, bam, bai, snv, snv_index ->
@@ -449,7 +510,24 @@ workflow PACVAR {
             )
 
             phased_bam_bai_ch = HIPHASE.out.bams.join(HIPHASE.out.bams_indexes)
+
+            st_phasing = branchStatus(ch_samples, phased_bam_bai_ch, 'phasing', 'HIPHASE',
+                    params.skip_snp ? [] : [st_snv])
+                .map { row -> [row[0], row] }
+                .join(HIPHASE.out.sv_vcfs.map { meta, _vcf -> [meta, true] }, remainder: true)
+                .filter { row -> row[1] != null }
+                .map { _meta, row, co_phased ->
+                    row[3] == 'ok'
+                        ? row[0..4] + [params.skip_sv ? 'co_phased_sv=false (SV not requested)' : "co_phased_sv=${co_phased ? 'true' : 'false (sv branch did not finish)'}".toString()]
+                        : row
+                }
         }
+        else {
+            st_phasing = branchNotRequested(ch_samples, 'phasing', 'HIPHASE', '--skip_phase')
+        }
+        ch_branch_status = ch_branch_status.mix(st_phasing)
+        // steps that need the haplotagged BAM: blocked when phasing failed or was blocked
+        def phasing_upstream = hiphase_enabled ? [st_phasing] : []
 
         // Annotate SNVs only after the combined HiPhase stage has completed.
         if (!params.skip_snp && !params.skip_ensemblvep) {
@@ -555,9 +633,20 @@ workflow PACVAR {
         // so. Optional: retried once, then ignored; the profile runs only for samples whose
         // pileup succeeded. Published under <outdir>/methbat/.
         //
-        if (!params.skip_methbat) {
+        def methbat_regions_file = file(params.methbat_regions ?: "${projectDir}/assets/methbat/cpgIslandExt.sorted.hg38.tsv")
+        if (!params.skip_methbat && !methbat_regions_file.exists()) {
+            // a configured input that does not exist fails the branch, not the run
+            log.warn("MethBat not run (methylation branch failed): regions file ${methbat_regions_file} not found")
+            def methbat_missing = "MethBat regions not found: ${methbat_regions_file}".toString()
+            ch_branch_status = ch_branch_status
+                .mix(branchConfigFailed(ch_samples, 'methylation', 'METHBAT_PILEUP', methbat_missing))
+                .mix(ch_samples.map { meta -> [meta, 'methylation_profile', 'METHBAT_PROFILE', 'blocked', 'methylation', 'not run: input branch methylation did not finish'] })
+            ch_optional_status = ch_optional_status
+                .mix(ch_samples.map { meta -> [meta, 'methbat_pileup', 'failed', methbat_missing] })
+        }
+        else if (!params.skip_methbat) {
+            // HiPhase failed: no sample in phased_bam_bai_ch, so MethBat does not run (blocked)
             methbat_bam_bai_ch = hiphase_enabled ? phased_bam_bai_ch : bam_bai_ch
-            def methbat_regions_file = file(params.methbat_regions ?: "${projectDir}/assets/methbat/cpgIslandExt.sorted.hg38.tsv", checkIfExists: true)
 
             METHBAT_PILEUP(methbat_bam_bai_ch)
             METHBAT_PROFILE(METHBAT_PILEUP.out.cpg, methbat_regions_file)
@@ -575,11 +664,21 @@ workflow PACVAR {
                     .join(METHBAT_PILEUP.out.cpg.map { meta, _bed, _tbi -> [meta, 'ok'] }, remainder: true)
                     .filter { _meta, step, pileup -> step != null && pileup == null }
                     .map { meta, step, _pileup -> [meta, step, 'not_run', 'methbat_pileup failed'] })
+
+            st_methylation = branchStatusNote(
+                branchStatus(ch_samples, METHBAT_PILEUP.out.cpg, 'methylation', 'METHBAT_PILEUP', phasing_upstream),
+                unphased_note)
+            ch_branch_status = ch_branch_status
+                .mix(st_methylation)
+                .mix(branchStatus(ch_samples, METHBAT_PROFILE.out.profile, 'methylation_profile', 'METHBAT_PROFILE', [st_methylation]))
         }
         else {
             ch_optional_status = ch_optional_status
                 .mix(optionalStepNotRun(ch_samples, 'methbat_pileup', '--skip_methbat'))
                 .mix(optionalStepNotRun(ch_samples, 'methbat_profile', '--skip_methbat'))
+            ch_branch_status = ch_branch_status
+                .mix(branchNotRequested(ch_samples, 'methylation', 'METHBAT_PILEUP', '--skip_methbat'))
+                .mix(branchNotRequested(ch_samples, 'methylation_profile', 'METHBAT_PROFILE', '--skip_methbat'))
         }
 
         //
@@ -588,7 +687,15 @@ workflow PACVAR {
         // per-sample disease-locus table and plots of the genotyped disease loci.
         // Published under <outdir>/repeats/.
         //
-        if (!params.skip_trgt) {
+        if (!params.skip_trgt && trgt_config_error) {
+            ch_optional_status = ch_optional_status
+                .mix(ch_samples.map { meta -> [meta, 'trgt_catalog', 'failed', trgt_config_error] })
+            ch_branch_status = ch_branch_status
+                .mix(branchConfigFailed(ch_samples, 'repeats', 'TRGT_GENOTYPE', trgt_config_error))
+                .mix(ch_samples.map { meta -> [meta, 'repeats_plots', 'TRGT_PLOT', 'blocked', 'repeats', 'not run: input branch repeats did not finish'] })
+        }
+        else if (!params.skip_trgt) {
+            // HiPhase failed: no sample in phased_bam_bai_ch, so TRGT does not run (blocked)
             trgt_bam_bai_ch = hiphase_enabled ? phased_bam_bai_ch : bam_bai_ch
 
             REPEAT_CHARACTERIZATION(
@@ -599,30 +706,42 @@ workflow PACVAR {
                 trgt_thresholds_file,
                 params.trgt_min_support_reads)
             ch_optional_status = ch_optional_status.mix(REPEAT_CHARACTERIZATION.out.optional_status)
-            // which TRGT catalog ran (also in the trgt_catalog columns of disease_loci.tsv):
-            // ok = the genome-wide --trgt_catalog, not_run = the shipped disease catalog
+            // which TRGT catalog ran (also in the trgt_catalog columns of disease_loci.tsv)
             ch_optional_status = ch_optional_status.mix(
-                trgt_catalog_file != shipped_trgt_catalog
-                    ? ch_samples.map { meta -> [meta, 'trgt_catalog', 'ok', "genome-wide catalog ${trgt_catalog_file.name}".toString()] }
-                    : optionalStepNotRun(ch_samples, 'trgt_catalog', trgt_catalog_fallback))
+                ch_samples.map { meta -> [meta, 'trgt_catalog', 'ok', "${trgt_catalog_file != shipped_trgt_catalog ? 'genome-wide' : 'shipped disease'} catalog ${trgt_catalog_file.name}".toString()] })
+
+            st_repeats = branchStatusNote(
+                branchStatus(ch_samples, REPEAT_CHARACTERIZATION.out.disease_tsv, 'repeats', 'TRGT_DISEASE_SUMMARY', phasing_upstream),
+                unphased_note)
+            ch_branch_status = ch_branch_status
+                .mix(st_repeats)
+                .mix(branchStatusOverride(
+                    branchStatus(ch_samples, REPEAT_CHARACTERIZATION.out.plots, 'repeats_plots', 'TRGT_PLOT', [st_repeats]),
+                    REPEAT_CHARACTERIZATION.out.no_plot, 'ok', 'no disease locus genotyped: nothing to plot'))
         }
         else {
             ch_optional_status = ch_optional_status
                 .mix(optionalStepNotRun(ch_samples, 'trgt_dropouts', '--skip_trgt'))
                 .mix(optionalStepNotRun(ch_samples, 'trgt_plot', '--skip_trgt'))
+            ch_branch_status = ch_branch_status
+                .mix(branchNotRequested(ch_samples, 'repeats', 'TRGT_GENOTYPE', '--skip_trgt'))
+                .mix(branchNotRequested(ch_samples, 'repeats_plots', 'TRGT_PLOT', '--skip_trgt'))
         }
 
         //
         // Lidya: pharmacogenomic diplotypes with pb-StarPhase, as in PacBio HiFi-human-WGS-WDL
         // v4.1.0: after HiPhase, on the phased SNV VCF, the phased sawfish SV VCF and the
         // haplotagged BAM (HLA, CYP2D6). The SV VCF is passed only when sv_caller is sawfish,
-        // as the WDL (sawfish is its only SV caller); with pbsv StarPhase runs without
-        // --sv-vcf. Needs --starphase_db (the PacBio container bakes the database in; the
-        // bioconda one does not). Without it the step is skipped with a warning, so runs and
-        // test profiles without PGx keep working. Optional: retried once, then ignored.
-        // Published under <outdir>/pgx/.
+        // as the WDL (sawfish is its only SV caller). When SV calling was requested with sawfish
+        // and the sv branch failed, StarPhase does not run (pgx blocked by sv): never a
+        // StarPhase without the SV calls it was configured to use (FAILURE_MODEL.md 3.1.4).
+        // SV not requested (or pbsv): runs without --sv-vcf, with a note (owner item O-F3).
+        // Needs --starphase_db; a configured database path that does not exist is a pgx branch
+        // failure (not a launch error, so a missing PGx DB cannot stop SNV). Without
+        // --starphase_db the branch is not requested. Published under <outdir>/pgx/.
         //
         def starphase_not_run = ''
+        def starphase_db_file = params.starphase_db ? file(params.starphase_db) : null
         if (params.skip_starphase) {
             starphase_not_run = '--skip_starphase'
         }
@@ -634,10 +753,23 @@ workflow PACVAR {
             starphase_not_run = 'needs HiPhase and SNV calling'
             log.warn("pb-StarPhase skipped: it needs the HiPhase-phased SNV VCF (phasing and SNV calling must be on).")
         }
+        else if (!starphase_db_file.exists()) {
+            def db_missing = "pb-StarPhase database not found: ${params.starphase_db}".toString()
+            log.warn("pb-StarPhase not run (pgx branch failed): ${db_missing}")
+            ch_optional_status = ch_optional_status
+                .mix(ch_samples.map { meta -> [meta, 'starphase', 'failed', db_missing] })
+                .mix(ch_samples.map { meta -> [meta, 'pharmcat', 'not_run', 'pb-StarPhase did not run'] })
+            ch_branch_status = ch_branch_status
+                .mix(branchConfigFailed(ch_samples, 'pgx', 'PBSTARPHASE_DIPLOTYPE', db_missing))
+                .mix(params.skip_pharmcat
+                    ? branchNotRequested(ch_samples, 'pgx_pharmcat', 'PHARMCAT', '--skip_pharmcat')
+                    : ch_samples.map { meta -> [meta, 'pgx_pharmcat', 'PHARMCAT', 'blocked', 'pgx', 'not run: input branch pgx did not finish'] })
+        }
         else {
-            starphase_sv_ch = (params.skip_sv || params.sv_caller != 'sawfish')
-                ? HIPHASE.out.vcfs.map { meta, _vcf -> [meta, [], []] }
-                : HIPHASE.out.sv_vcfs.join(HIPHASE.out.sv_vcfs_indexes)
+            def starphase_uses_sv = !params.skip_sv && params.sv_caller == 'sawfish'
+            starphase_sv_ch = starphase_uses_sv
+                ? HIPHASE.out.sv_vcfs.join(HIPHASE.out.sv_vcfs_indexes)
+                : HIPHASE.out.vcfs.map { meta, _vcf -> [meta, [], []] }
 
             starphase_input_ch = HIPHASE.out.vcfs
                 .join(HIPHASE.out.vcfs_indexes)
@@ -647,10 +779,17 @@ workflow PACVAR {
             PBSTARPHASE_DIPLOTYPE(
                 starphase_input_ch,
                 fasta_with_fai_ch,
-                file(params.starphase_db, checkIfExists: true)
+                starphase_db_file
             )
             ch_optional_status = ch_optional_status.mix(
                 optionalStepStatus(starphase_input_ch.map { row -> row[0] }, PBSTARPHASE_DIPLOTYPE.out.json, 'starphase'))
+            st_pgx = branchStatusNote(
+                branchStatus(ch_samples, PBSTARPHASE_DIPLOTYPE.out.json, 'pgx', 'PBSTARPHASE_DIPLOTYPE',
+                    starphase_uses_sv ? [st_phasing, st_sv] : [st_phasing]),
+                starphase_uses_sv ? '' : (params.skip_sv
+                    ? 'no SV calls (SV not requested): CYP2D6/CYP2C19 deletions not assessed'
+                    : "no SV calls (sv_caller ${params.sv_caller}): CYP2D6/CYP2C19 deletions not assessed".toString()))
+            ch_branch_status = ch_branch_status.mix(st_pgx)
 
             //
             // Lidya: PharmCAT 3.4.0 (owner decision 2026-12-09) on the StarPhase PharmCAT TSV as
@@ -661,6 +800,7 @@ workflow PACVAR {
             //
             if (params.skip_pharmcat) {
                 ch_optional_status = ch_optional_status.mix(optionalStepNotRun(ch_samples, 'pharmcat', '--skip_pharmcat'))
+                ch_branch_status = ch_branch_status.mix(branchNotRequested(ch_samples, 'pgx_pharmcat', 'PHARMCAT', '--skip_pharmcat'))
             }
             else {
                 pharmcat_input_ch = HIPHASE.out.vcfs
@@ -680,12 +820,17 @@ workflow PACVAR {
                             .filter { _meta, expected, done -> expected != null && done == null }
                             .map { row -> row[0] },
                         'pharmcat', 'pb-StarPhase did not finish'))
+                ch_branch_status = ch_branch_status.mix(
+                    branchStatus(ch_samples, PHARMCAT.out.report_json, 'pgx_pharmcat', 'PHARMCAT', [st_pgx]))
             }
         }
         if (starphase_not_run) {
             ch_optional_status = ch_optional_status
                 .mix(optionalStepNotRun(ch_samples, 'starphase', starphase_not_run))
                 .mix(optionalStepNotRun(ch_samples, 'pharmcat', params.skip_pharmcat ? '--skip_pharmcat' : "pb-StarPhase not run (${starphase_not_run})".toString()))
+            ch_branch_status = ch_branch_status
+                .mix(branchNotRequested(ch_samples, 'pgx', 'PBSTARPHASE_DIPLOTYPE', starphase_not_run))
+                .mix(branchNotRequested(ch_samples, 'pgx_pharmcat', 'PHARMCAT', params.skip_pharmcat ? '--skip_pharmcat' : "pb-StarPhase not requested (${starphase_not_run})".toString()))
         }
 
         if (!params.skip_fiberseq) {
@@ -703,15 +848,25 @@ workflow PACVAR {
         // karyotype from the samplesheet only (see above), no disease-locus table
         repeat_catalog_ch = params.intervals ? intervals : trgt_catalog_ch
 
-        REPEAT_CHARACTERIZATION(
-            bam_bai_ch.join(ch_karyotype_ploidy),
-            fasta,
-            fasta_fai,
-            repeat_catalog_ch,
-            [],
-            params.trgt_min_support_reads)
-        ch_optional_status = ch_optional_status.mix(REPEAT_CHARACTERIZATION.out.optional_status)
-
+        if (!params.intervals && trgt_config_error) {
+            ch_branch_status = ch_branch_status
+                .mix(branchConfigFailed(ch_samples, 'repeats', 'TRGT_GENOTYPE', trgt_config_error))
+                .mix(ch_samples.map { meta -> [meta, 'repeats_plots', 'TRGT_PLOT', 'blocked', 'repeats', 'not run: input branch repeats did not finish'] })
+        }
+        else {
+            REPEAT_CHARACTERIZATION(
+                bam_bai_ch.join(ch_karyotype_ploidy),
+                fasta,
+                fasta_fai,
+                repeat_catalog_ch,
+                [],
+                params.trgt_min_support_reads)
+            ch_optional_status = ch_optional_status.mix(REPEAT_CHARACTERIZATION.out.optional_status)
+            st_repeats = branchStatus(ch_samples, REPEAT_CHARACTERIZATION.out.vcf, 'repeats', 'TRGT_GENOTYPE')
+            ch_branch_status = ch_branch_status
+                .mix(st_repeats)
+                .mix(branchStatus(ch_samples, REPEAT_CHARACTERIZATION.out.plots, 'repeats_plots', 'TRGT_PLOT', [st_repeats]))
+        }
     }
 
     //
@@ -785,6 +940,15 @@ workflow PACVAR {
             ]
         }
     )
+
+    //
+    // Lidya: <outdir>/pipeline_info/<id>.branch_status.tsv (FAILURE_MODEL.md 3.1.2), with the
+    // MultiQC report as the last qc row.
+    //
+    ch_branch_status = ch_branch_status.mix(
+        branchStatus(ch_samples, ch_samples.combine(MULTIQC.out.report.map { _meta, report -> report }), 'qc', 'MULTIQC'))
+    writeBranchStatus(ch_branch_status, outdir)
+
     emit:multiqc_report = MULTIQC.out.report.map { _meta, report -> [report] }.toList() // channel: /path/to/multiqc_report.html
     versions       = ch_versions                 // channel: [ path(versions.yml) ]
 }

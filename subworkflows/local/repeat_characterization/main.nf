@@ -18,10 +18,11 @@ include { optionalStepNotRun                     } from '../utils_nfcore_pacvar_
 //           on the spanning BAM and feeds the table, so a dropped allele is never "normal".
 //   repeat: catalog = params.intervals (PureTarget panel), no table, plots for
 //           meta.repeat_id / params.repeat_id (every catalog locus when both are empty).
-// TRGT_DROPOUTS and TRGT_PLOT are optional: they retry once and are then ignored
-// (conf/modules.config). A failed dropout check still gives the table, with every row flagged
-// dropout_check_unavailable and calls that are not heterozygous at diploid loci as no_call.
-// optional_status says ok / failed / not_run per sample and step.
+// Every step is a `repeats` branch step: retried only after an infrastructure kill (137 / 143),
+// otherwise ignored (conf/modules.config) so the rest of the run goes on. The disease-locus
+// table needs the dropout check (no table without it). optional_status says ok / failed /
+// not_run per sample and step (kept one release); `no_plot` lists the samples with no
+// genotyped disease locus (nothing to plot, not a failure).
 //
 workflow REPEAT_CHARACTERIZATION {
 
@@ -76,12 +77,12 @@ workflow REPEAT_CHARACTERIZATION {
             optionalStepStatus(dropouts_input_ch.map { meta, _bam, _bai, _bed -> meta }, TRGT_DROPOUTS.out.dropouts, 'trgt_dropouts'))
 
         // Lidya: per-sample disease-locus table; plot only the disease loci TRGT genotyped.
-        // A sample whose dropout check failed still gets the table, without the dropouts TSV.
+        // The strict no_call rule needs the dropouts, so the table is written only with them:
+        // a failed dropout check leaves no table (repeats branch failed, FAILURE_MODEL.md
+        // 3.1.4), never a table without the check.
         TRGT_DISEASE_SUMMARY(
             vcf_tbi_ch
-                .join(TRGT_DROPOUTS.out.dropouts, remainder: true)
-                .filter { _meta, vcf, _tbi, _dropouts -> vcf != null }
-                .map { meta, vcf, tbi, dropouts -> [meta, vcf, tbi, dropouts ?: []] }
+                .join(TRGT_DROPOUTS.out.dropouts)
                 .join(bam_bai_karyotype.map { meta, _bam, _bai, karyotype, _ploidy_bed -> [meta, karyotype] }),
             disease_thresholds,
             min_support,
@@ -93,15 +94,14 @@ workflow REPEAT_CHARACTERIZATION {
         plot_input_ch = bam_bai_vcf_tbi_ch
             .join(plot_ids_ch)
             .filter { _meta, _bam, _bai, _vcf, _tbi, ids -> ids }
+        no_plot_ch = plot_ids_ch.filter { _meta, ids -> !ids }.map { meta, _ids -> meta }
         ch_optional_status = ch_optional_status.mix(
-            optionalStepNotRun(
-                plot_ids_ch.filter { _meta, ids -> !ids }.map { meta, _ids -> meta },
-                'trgt_plot',
-                'no disease locus genotyped'))
+            optionalStepNotRun(no_plot_ch, 'trgt_plot', 'no disease locus genotyped'))
     }
     else {
         disease_tsv_ch = channel.empty()
         dropouts_ch = channel.empty()
+        no_plot_ch = channel.empty()
 
         //add repeat_id to channel: sample sheet first, then params.repeat_id, else every locus
         plot_input_ch = bam_bai_vcf_tbi_ch.map { meta, bam, bai, vcf, tbi ->
@@ -123,4 +123,5 @@ workflow REPEAT_CHARACTERIZATION {
     dropouts     = dropouts_ch           // channel: [ val(meta), path(txt) ]
     plots        = TRGT_PLOT.out.plot    // channel: [ val(meta), path(png) ]
     optional_status = ch_optional_status // channel: [ val(meta), val(step), val(ok|failed|not_run), val(detail) ]
+    no_plot      = no_plot_ch            // channel: [ val(meta) ] samples with no genotyped disease locus
 }

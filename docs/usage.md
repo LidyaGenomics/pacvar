@@ -180,8 +180,8 @@ tagged copy for the record:
 
 Copy them with whatever already writes to that volume (it is read-only in task pods), then
 compare the sha256 of the staged `nofail` file with the manifest
-(`outputs.nofail_bed.sha256`). Until the file is there, `k8s` runs warn and use the shipped
-82-locus catalog.
+(`outputs.nofail_bed.sha256`). Until the file is there, `k8s` runs report the `repeats` branch
+as failed (`catalog not found`) and TRGT does not run; the rest of the run is not affected.
 
 PacBio's own file still works: `assets/repeats/fetch_trgt_catalog.sh <dir>` downloads only
 the `adotto_strchive_20250827.hg38.bed.gz` member of the 3.16 GB bundle (HTTP range request,
@@ -193,15 +193,16 @@ coordinates to generic Adotto loci with other boundaries (`no_call`,
 `coordinate_match_unverified`), and CCD_RUNX2 by ID with older boundaries (`no_call`,
 `catalog_boundaries_differ`).
 
-Without `--trgt_catalog`, or when the file does not exist (the run warns), TRGT uses the 82
-STRchive v2.29.1 disease loci shipped in `assets/repeats/`. The disease-locus table works with
+Without `--trgt_catalog` TRGT uses the 82 STRchive v2.29.1 disease loci shipped in
+`assets/repeats/`. A `--trgt_catalog` that does not exist fails the `repeats` branch
+(`pipeline_info/<sample>.branch_status.tsv`); the shipped catalog never stands in for it. The disease-locus table works with
 both: loci are matched by TRID (all 82 with the shipped and the `adotto_strchive_v2.29.1`
 catalogs). For other catalogs older STRchive IDs and coordinates are the fallback: loci the
 catalog lacks are `not_in_catalog`; a different Adotto locus over them, or the right ID with
 boundaries more than 10 bp away, is `no_call` (`coordinate_match_unverified`,
 `catalog_boundaries_differ`), because its boundaries or motifs are not the disease locus's. Which catalog ran is in the
 `trgt_catalog` columns of `disease_loci.tsv` and in a `trgt_catalog` row of
-`pipeline_info/<sample>.optional_failures.tsv` (`not_run` when the shipped catalog was used). TRGT plots are drawn for
+`pipeline_info/<sample>.optional_failures.tsv`. TRGT plots are drawn for
 the disease loci only. Resources: with the genome-wide catalog TRGT gets the WDL size (16
 CPUs, 32 GB on the `k8s` profile, doubled on the retry); with the shipped catalog 4 CPUs and
 16 GB.

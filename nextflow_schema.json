@@ -353,7 +353,6 @@
                 "methbat_regions": {
                     "type": "string",
                     "format": "file-path",
-                    "exists": true,
                     "pattern": "^\\S+\\.tsv$",
                     "description": "Regions TSV for methbat profile. Default: the GRCh38 CpG islands in assets/methbat/cpgIslandExt.sorted.hg38.tsv (the PacBio WDL v4.1.0 file).",
                     "help_text": "A MethBat regions or background profile TSV (columns chrom, start, end and a label). The default is the UCSC hg38 cpgIslandExt track as PacBio ships it with MethBat and in the WDL reference bundle.",
@@ -397,14 +396,13 @@
                     "type": "string",
                     "format": "file-path",
                     "description": "TRGT repeat catalog. Genome-wide: adotto_strchive_v2.29.1 (PacBio WDL v4.1.0 recipe with STRchive v2.29.1, 937,204 loci). Unset or missing file: STRchive v2.29.1 disease loci (assets/repeats).",
-                    "help_text": "Pass a genome-wide catalog to genotype all ~937k loci as the PacBio WDL does: adotto_strchive_v2.29.1.nofail.hg38.bed.gz (assets/repeats/build_trgt_catalog.sh builds it: Adotto plus STRchive v2.29.1, every disease locus under its own TRID) or PacBio's adotto_strchive_20250827.nofail.hg38.bed.gz (assets/repeats/fetch_trgt_catalog.sh; STRchive v2.4.4, 9 disease loci missing). The k8s profile sets a PVC path. When the file does not exist the run warns and uses the shipped 82-locus STRchive catalog. The disease-locus table works with all three. See docs/usage.md.",
+                    "help_text": "Pass a genome-wide catalog to genotype all ~937k loci as the PacBio WDL does: adotto_strchive_v2.29.1.nofail.hg38.bed.gz (assets/repeats/build_trgt_catalog.sh builds it: Adotto plus STRchive v2.29.1, every disease locus under its own TRID) or PacBio's adotto_strchive_20250827.nofail.hg38.bed.gz (assets/repeats/fetch_trgt_catalog.sh; STRchive v2.4.4, 9 disease loci missing). The k8s profile sets a PVC path. When a configured file does not exist the repeats branch fails (TRGT does not run, the rest of the run goes on); no other catalog is used. The disease-locus table works with all three. See docs/usage.md.",
                     "pattern": "^\\S+\\.bed(\\.gz)?$",
                     "fa_icon": "far fa-file-code"
                 },
                 "trgt_disease_thresholds": {
                     "type": "string",
                     "format": "file-path",
-                    "exists": true,
                     "description": "Disease-locus thresholds TSV for the per-sample repeat table. Default: assets/repeats/disease_loci_thresholds.hg38.tsv.",
                     "pattern": "^\\S+\\.tsv$",
                     "fa_icon": "far fa-file-alt"
@@ -442,7 +440,6 @@
                 "starphase_db": {
                     "type": "string",
                     "format": "file-path",
-                    "exists": true,
                     "pattern": "^\\S+\\.json(\\.gz)?$",
                     "description": "pb-StarPhase database (pbstarphase_<date>.json.gz). Without it pb-StarPhase is skipped with a warning.",
                     "help_text": "Use the database released with the pb-StarPhase version in the container: pbstarphase 2.3.0 pairs with pbstarphase_20261030.json.gz from https://github.com/PacificBiosciences/pb-StarPhase/raw/refs/tags/v2.3.0/data/v2.3.0/pbstarphase_20261030.json.gz (sha256 e36bc04b443ac594fa66b2b2b717fe889f140df1d563e0b52df59e46c0b1e875).",
