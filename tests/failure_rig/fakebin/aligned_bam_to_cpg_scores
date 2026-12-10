@@ -1,0 +1,2 @@
+#!/bin/sh
+echo "aligned_bam_to_cpg_scores 1.0"

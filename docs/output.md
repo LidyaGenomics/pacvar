@@ -436,9 +436,9 @@ Paraphase is under the PacBio Software License.
 pharmacogenomic star-allele diplotypes. Lidya addition, as in PacBio HiFi-human-WGS-WDL v4.1.0:
 it runs after HiPhase on the phased SNV VCF, the phased SV VCF and the haplotagged BAM (enables
 HLA and CYP2D6 typing), with the database from `--starphase_db`. The SV VCF (SV-aware calls
-such as CYP2C19 or CYP2D6 gene deletions) is passed only with `--sv_caller sawfish`, the WDL's
-SV caller; with `--sv_caller pbsv` (or `--skip_sv`) StarPhase runs without `--sv-vcf`, so
-gene deletions visible only as SVs are not used in the diplotype. pb-StarPhase is optional: a
+such as CYP2C19 or CYP2D6 gene deletions) comes from sawfish, the WDL's SV caller. StarPhase
+never runs without it: with `--sv_caller pbsv` or `--skip_sv` it does not run and the `pgx`
+branch is `blocked` by `sv` (a diplotype that ignores gene deletions is never reported ok). pb-StarPhase is optional: a
 failed task is ignored at once (only an out-of-memory kill is retried, once, with more resources) (`starphase failed` in
 `pipeline_info/<sample>.optional_failures.tsv`). The database `pbstarphase_20261030.json.gz` covers 35
 genes: 23 CPIC variant-based genes, 11 HLA genes and CYP2D6 (CPIC API 2026-10-30, PharmVar

@@ -1,0 +1,2 @@
+#!/bin/sh
+echo "gatk 1.0"

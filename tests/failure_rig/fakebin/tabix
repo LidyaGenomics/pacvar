@@ -1,0 +1,2 @@
+#!/bin/sh
+echo "tabix 1.0"

@@ -493,6 +493,11 @@ workflow PACVAR {
                 .mix(branchNotRequested(ch_samples, 'kivvi_d4z4', 'KIVVI_D4Z4', '--skip_kivvi'))
         }
 
+        // Lidya (FAILURE_MODEL.md O-F4): --skip_phase is forbidden in the k8s (Genesus) profile.
+        // MethBat, TRGT and StarPhase would run on the unphased BAM and report ok.
+        if (params.skip_phase && workflow.profile.tokenize(',').contains('k8s')) {
+            error("--skip_phase is not allowed with -profile k8s: methylation, repeats and PGx need the HiPhase-haplotagged BAM (FAILURE_MODEL.md O-F4)")
+        }
         // Co-phase all available SNV and SV calls in a single HiPhase invocation.
         hiphase_enabled = !params.skip_phase && (!params.skip_snp || !params.skip_sv)
         // Configuration that runs methylation / repeats / PGx without phasing is static
@@ -782,7 +787,10 @@ workflow PACVAR {
         // as the WDL (sawfish is its only SV caller). When SV calling was requested with sawfish
         // and the sv branch failed, StarPhase does not run (pgx blocked by sv): never a
         // StarPhase without the SV calls it was configured to use (FAILURE_MODEL.md 3.1.4).
-        // SV not requested (or pbsv): runs without --sv-vcf, with a note (owner item O-F3).
+        // No sawfish SV calls at all (--skip_sv, or sv_caller pbsv): StarPhase does not run and
+        // pgx is blocked by sv (FAILURE_MODEL.md O-F3). It never reports ok without the SV
+        // calls, since CYP2D6 / CYP2C19 deletions would go unassessed. Genesus never sends
+        // --skip_sv (pacbio_service runs sawfish for PGx even when SV is not delivered).
         // Needs --starphase_db; a configured database path that does not exist is a pgx branch
         // failure (not a launch error, so a missing PGx DB cannot stop SNV). Without
         // --starphase_db the branch is not requested. Published under <outdir>/pgx/.
@@ -800,6 +808,19 @@ workflow PACVAR {
             starphase_not_run = 'needs HiPhase and SNV calling'
             log.warn("pb-StarPhase skipped: it needs the HiPhase-phased SNV VCF (phasing and SNV calling must be on).")
         }
+        else if (params.skip_sv || params.sv_caller != 'sawfish') {
+            def no_sv = params.skip_sv ? 'SV calling is off (--skip_sv)' : "sv_caller ${params.sv_caller} (StarPhase reads sawfish SV calls)".toString()
+            def why = "not run: pb-StarPhase needs the sawfish SV calls (CYP2D6/CYP2C19 deletions); ${no_sv}".toString()
+            log.warn("pb-StarPhase not run (pgx blocked by sv): ${no_sv}")
+            ch_optional_status = ch_optional_status
+                .mix(ch_samples.map { meta -> [meta, 'starphase', 'not_run', why] })
+                .mix(ch_samples.map { meta -> [meta, 'pharmcat', 'not_run', 'pb-StarPhase did not run'] })
+            ch_branch_status = ch_branch_status
+                .mix(ch_samples.map { meta -> [meta, 'pgx', 'PBSTARPHASE_DIPLOTYPE', 'blocked', 'sv', why] })
+                .mix(params.skip_pharmcat
+                    ? branchNotRequested(ch_samples, 'pgx_pharmcat', 'PHARMCAT', '--skip_pharmcat')
+                    : ch_samples.map { meta -> [meta, 'pgx_pharmcat', 'PHARMCAT', 'blocked', 'pgx', 'not run: input branch pgx did not finish'] })
+        }
         else if (!starphase_db_file.exists()) {
             def db_missing = "pb-StarPhase database not found: ${params.starphase_db}".toString()
             log.warn("pb-StarPhase not run (pgx branch failed): ${db_missing}")
@@ -813,10 +834,8 @@ workflow PACVAR {
                     : ch_samples.map { meta -> [meta, 'pgx_pharmcat', 'PHARMCAT', 'blocked', 'pgx', 'not run: input branch pgx did not finish'] })
         }
         else {
-            def starphase_uses_sv = !params.skip_sv && params.sv_caller == 'sawfish'
-            starphase_sv_ch = starphase_uses_sv
-                ? HIPHASE.out.sv_vcfs.join(HIPHASE.out.sv_vcfs_indexes)
-                : HIPHASE.out.vcfs.map { meta, _vcf -> [meta, [], []] }
+            // Reached only with sawfish SV calling on (the branch above blocks pgx otherwise).
+            starphase_sv_ch = HIPHASE.out.sv_vcfs.join(HIPHASE.out.sv_vcfs_indexes)
 
             starphase_input_ch = HIPHASE.out.vcfs
                 .join(HIPHASE.out.vcfs_indexes)
@@ -830,12 +849,8 @@ workflow PACVAR {
             )
             ch_optional_status = ch_optional_status.mix(
                 optionalStepStatus(starphase_input_ch.map { row -> row[0] }, PBSTARPHASE_DIPLOTYPE.out.json, 'starphase'))
-            st_pgx = branchStatusNote(
-                branchStatus(ch_samples, PBSTARPHASE_DIPLOTYPE.out.json, 'pgx', 'PBSTARPHASE_DIPLOTYPE',
-                    starphase_uses_sv ? [st_phasing, st_sv] : [st_phasing]),
-                starphase_uses_sv ? '' : (params.skip_sv
-                    ? 'no SV calls (SV not requested): CYP2D6/CYP2C19 deletions not assessed'
-                    : "no SV calls (sv_caller ${params.sv_caller}): CYP2D6/CYP2C19 deletions not assessed".toString()))
+            st_pgx = branchStatus(ch_samples, PBSTARPHASE_DIPLOTYPE.out.json, 'pgx', 'PBSTARPHASE_DIPLOTYPE',
+                [st_phasing, st_sv])
             ch_branch_status = ch_branch_status.mix(st_pgx)
 
             //

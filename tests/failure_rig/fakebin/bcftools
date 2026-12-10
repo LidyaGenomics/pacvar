@@ -1,0 +1,2 @@
+#!/bin/sh
+echo "bcftools 1.0"
