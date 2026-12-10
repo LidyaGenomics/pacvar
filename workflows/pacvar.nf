@@ -18,6 +18,7 @@ include { branchNotRequested     } from '../subworkflows/local/utils_nfcore_pacv
 include { branchConfigFailed     } from '../subworkflows/local/utils_nfcore_pacvar_pipeline'
 include { branchStatusOverride   } from '../subworkflows/local/utils_nfcore_pacvar_pipeline'
 include { branchStatusNote       } from '../subworkflows/local/utils_nfcore_pacvar_pipeline'
+include { branchStatusSampleNote } from '../subworkflows/local/utils_nfcore_pacvar_pipeline'
 include { kivviBranchCoverageNote } from '../subworkflows/local/utils_nfcore_pacvar_pipeline'
 include { writeBranchStatus      } from '../subworkflows/local/utils_nfcore_pacvar_pipeline'
 
@@ -250,10 +251,19 @@ workflow PACVAR {
                 log.warn("No karyotype or sex in the sample sheet for ${ids.sort().join(', ')}: the repeat workflow does not infer sex from targeted data, so TRGT uses XX. chrX loci (FMR1, AR, ...) need the sample sheet value.")
             }
         ch_karyotype = ch_karyotype_given.map { meta, karyotype -> [meta, karyotype ?: 'XX'] }
+        ch_karyotype_source = ch_karyotype_given.map { meta, karyotype -> [meta, karyotype ? 'samplesheet' : 'default_xx_undetermined'] }
     }
     else {
         INFER_SEX(MOSDEPTH.out.summary_txt, params.max_norm_female_chry_depth)
         ch_karyotype = INFER_SEX.out.karyotype.map { meta, karyotype_file -> [meta, karyotype_file.text.trim()] }
+        // where the karyotype came from (samplesheet_karyotype | samplesheet_sex | inferred |
+        // default_xx_undetermined), the `source` column of <id>.sex.tsv
+        ch_karyotype_source = INFER_SEX.out.report.map { meta, tsv, _json ->
+            def lines = tsv.text.readLines()
+            def header = lines[0].tokenize('\t')
+            def values = lines[1].split('\t', -1).toList()
+            [meta, values[header.indexOf('source')] ?: 'unknown']
+        }
         ch_branch_status = ch_branch_status.mix(branchStatus(ch_samples, INFER_SEX.out.karyotype, 'karyotype', 'INFER_SEX'))
     }
 
@@ -303,15 +313,50 @@ workflow PACVAR {
     if (params.workflow == 'wgs') {
 
         if (!params.skip_snp) {
+            // Lidya: chrX / chrY ploidy of the SNV calls per sample (owner decision 2026-12-11,
+            // not in the PacBio WDL): DeepVariant calls XY samples haploid on chrX / chrY
+            // outside the PARs and XX samples diploid. A sample whose sex could not be
+            // determined (no sample sheet value, no coverage call) is called diploid, never
+            // guessed haploid; the mode and its reason go into the detail of the snv row of
+            // <outdir>/pipeline_info/<id>.branch_status.tsv. A --deepvariant_par_bed that does
+            // not exist fails the snv branch, not the run (no haploid calling without PARs).
+            def dv_par_bed_file = file(params.deepvariant_par_bed ?: "${projectDir}/assets/deepvariant/GRCh38_PAR.bed")
+            def snv_config_error = params.snv_caller == 'deepvariant' && !dv_par_bed_file.exists()
+                ? "DeepVariant PAR BED not found: ${dv_par_bed_file}".toString()
+                : ''
+            if (snv_config_error) {
+                log.warn("DeepVariant not run (snv branch failed): ${snv_config_error}")
+            }
+            ch_snv_ploidy = ch_karyotype.join(ch_karyotype_source).map { meta, karyotype, source ->
+                def note = params.snv_caller != 'deepvariant'
+                    ? 'ploidy: diploid chrX/chrY (gatk4: haploid chrX/chrY calling is wired for DeepVariant only)'
+                    : karyotype == 'XY'
+                        ? "ploidy: haploid chrX/chrY outside PAR (DeepVariant --haploid_contigs=chrX,chrY --par_regions_bed=${dv_par_bed_file.name}; karyotype XY, source ${source})"
+                        : source == 'default_xx_undetermined'
+                            ? 'ploidy: diploid chrX/chrY (karyotype undetermined: no sample sheet value and no coverage call; haploid calling needs a known XY karyotype)'
+                            : "ploidy: diploid chrX/chrY (karyotype XX, source ${source})"
+                [meta, note.toString()]
+            }
+            ch_snv_ploidy
+                .filter { _meta, note -> note.contains('undetermined') }
+                .map { meta, _note -> meta.id }
+                .collect()
+                .subscribe { ids ->
+                    log.warn("Sex undetermined for ${ids.sort().join(', ')}: DeepVariant calls chrX/chrY diploid for these samples. Give `karyotype` or `sex` in the sample sheet for haploid XY calling.")
+                }
+
             //gatk or deepvariant snp calling
-            BAM_SNP_VARIANT_CALLING(ordered_bam_ch,
+            BAM_SNP_VARIANT_CALLING(
+                snv_config_error ? ordered_bam_ch.filter { _row -> false } : ordered_bam_ch,
                 ordered_bai_ch,
                 fasta,
                 fasta_fai,
                 dict,
                 dbsnp,
                 dbsnp_tbi,
-                intervals)
+                intervals,
+                ch_karyotype,
+                channel.value([[id: 'par_regions'], dv_par_bed_file]))
 
             ch_versions = ch_versions.mix(BAM_SNP_VARIANT_CALLING.out.versions)
 
@@ -324,8 +369,12 @@ workflow PACVAR {
             //join the bam and bai and vcf based off the meta id (ensure correct order)
             bam_bai_vcf_snp_ch = bam_bai_ch.join(BAM_SNP_VARIANT_CALLING.out.vcf_ch)
 
-            st_snv = branchStatus(ch_samples, BAM_SNP_VARIANT_CALLING.out.vcf_ch, 'snv',
-                params.snv_caller == 'gatk4' ? 'GATK4_HAPLOTYPECALLER' : 'DEEPVARIANT_RUNDEEPVARIANT')
+            st_snv = snv_config_error
+                ? branchConfigFailed(ch_samples, 'snv', 'DEEPVARIANT_RUNDEEPVARIANT', snv_config_error)
+                : branchStatusSampleNote(
+                    branchStatus(ch_samples, BAM_SNP_VARIANT_CALLING.out.vcf_ch, 'snv',
+                        params.snv_caller == 'gatk4' ? 'GATK4_HAPLOTYPECALLER' : 'DEEPVARIANT_RUNDEEPVARIANT'),
+                    ch_snv_ploidy)
             ch_branch_status = ch_branch_status
                 .mix(st_snv)
                 .mix(branchStatus(ch_samples, BCFTOOLS_STATS.out.stats, 'qc', 'BCFTOOLS_STATS', [st_snv]))

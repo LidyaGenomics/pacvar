@@ -290,6 +290,21 @@ def branchStatusNote(rows, note) {
 }
 
 //
+// Lidya: per-sample note ([meta, note] channel) on the ok rows, e.g. the chrX / chrY ploidy
+// DeepVariant used for the snv row.
+//
+def branchStatusSampleNote(rows, notes) {
+    return rows
+        .join(notes, remainder: true)
+        .filter { row -> row[1] != null }
+        .map { meta, branch, step, status, blocked, detail, note ->
+            status == 'ok' && note
+                ? [meta, branch, step, status, blocked, detail ? "${detail}; ${note}".toString() : note]
+                : [meta, branch, step, status, blocked, detail]
+        }
+}
+
+//
 // Lidya: Kivvi low-coverage note on an ok branch row (see kivviCoverageNote).
 //
 def kivviBranchCoverageNote(rows, mean_cov, min_cov) {

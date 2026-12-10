@@ -242,7 +242,14 @@ aligned BAM, the chrY mean depth is divided by the mean autosome (chr1 to chr22)
 sample-sheet `karyotype` (XX / XY) or `sex` (male / female) value overrides the inference. The
 karyotype picks the sawfish and HiFiCNV expected copy-number BED (XX or XY; an explicit
 `--expected_cn` is used for every sample instead) and is passed to TRGT as `--karyotype`.
-DeepVariant gets no sex input, as in the PacBio WDL.
+It also sets the chrX / chrY ploidy of the DeepVariant calls (a Lidya choice; the PacBio WDL
+calls every sample diploid): XY samples get `--haploid_contigs=chrX,chrY` and
+`--par_regions_bed` (`assets/deepvariant/GRCh38_PAR.bed`, or `--deepvariant_par_bed`), so chrX
+and chrY outside the pseudoautosomal regions have no heterozygous genotypes. XX samples get
+neither flag. A sample whose sex is undetermined (no sample-sheet value and no coverage call)
+is called diploid and a warning is logged. The mode used and its reason are in the `detail`
+of the `snv` row of `pipeline_info/<sample>.branch_status.tsv`, for example
+`ploidy: haploid chrX/chrY outside PAR (... karyotype XY, source inferred)`.
 
 The coverage rule is for WGS only. In the `repeat` workflow (targeted PureTarget data) sex is
 not inferred: the sample-sheet `karyotype` or `sex` is used, and without one TRGT gets XX and a

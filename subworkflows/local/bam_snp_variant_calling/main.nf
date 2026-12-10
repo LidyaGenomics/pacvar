@@ -11,6 +11,8 @@ workflow BAM_SNP_VARIANT_CALLING {
     dbsnp
     dbsnp_tbi
     intervals
+    karyotype     // channel: [ val(meta), val(karyotype XX|XY) ] per sample
+    par_bed       // value: [ val(meta), path(GRCh38 PAR BED) ]
 
     main:
     ch_versions = channel.empty()
@@ -18,18 +20,23 @@ workflow BAM_SNP_VARIANT_CALLING {
     intervals_path = intervals.map{metadata, interval -> [interval]}
     //deepvariant
     if (params.snv_caller == 'deepvariant') {
-        deepvar_input_ch = sorted_bam.join(sorted_bai).combine(intervals_path)
-            .map{metadata, bam, bai, interval ->
-            [metadata, bam, bai, interval]
+        // Lidya: DeepVariant waits for the sample's karyotype. XY: haploid chrX / chrY outside
+        // the PARs (meta.deepvariant_haploid -> --haploid_contigs=chrX,chrY in
+        // conf/modules.config, plus --par_regions_bed). XX: diploid, no ploidy flags. The
+        // extra meta key is removed again so the VCF joins with the BAM channels.
+        deepvar_input_ch = sorted_bam.join(sorted_bai).join(karyotype).combine(intervals_path)
+            .map{metadata, bam, bai, karyo, interval ->
+            [metadata + [deepvariant_haploid: karyo == 'XY'], bam, bai, interval]
         }
 
         DEEPVARIANT_RUNDEEPVARIANT(deepvar_input_ch,
             fasta,
             fasta_fai,
             [[], []],
-            [[], []]
+            par_bed
             )
         vcf_ch = DEEPVARIANT_RUNDEEPVARIANT.out.vcf.join(DEEPVARIANT_RUNDEEPVARIANT.out.vcf_index)
+            .map { metadata, vcf, tbi -> [metadata - metadata.subMap('deepvariant_haploid'), vcf, tbi] }
     }
 
     //gatk4_haplotypecaller

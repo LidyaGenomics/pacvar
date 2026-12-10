@@ -315,6 +315,14 @@
                     "pattern": "^\\S+\\.bed(\\.gz)?$",
                     "fa_icon": "far fa-file-code"
                 },
+                "deepvariant_par_bed": {
+                    "type": "string",
+                    "format": "file-path",
+                    "description": "Pseudoautosomal-region BED for DeepVariant haploid chrX / chrY calling of XY samples. Default: assets/deepvariant/GRCh38_PAR.bed. A path that does not exist fails the snv branch, not the run.",
+                    "help_text": "XY samples (sample sheet karyotype / sex, else inferred from coverage) get --haploid_contigs=chrX,chrY --par_regions_bed=<this BED>; XX samples and samples whose sex could not be determined are called diploid. The mode per sample is in the snv row of <outdir>/pipeline_info/<id>.branch_status.tsv.",
+                    "pattern": "^\\S+\\.bed$",
+                    "fa_icon": "far fa-file-code"
+                },
                 "max_norm_female_chry_depth": {
                     "type": "number",
                     "default": 0.1,

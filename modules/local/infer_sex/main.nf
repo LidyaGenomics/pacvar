@@ -33,9 +33,11 @@ process INFER_SEX {
     prefix = task.ext.prefix ?: "${meta.id}"
     def sex_karyo = ['MALE': 'XY', 'M': 'XY', 'XY': 'XY', 'FEMALE': 'XX', 'F': 'XX', 'XX': 'XX']
     def karyo = meta.karyotype ?: (sex_karyo[(meta.sex ?: '').toString().toUpperCase()] ?: 'XX')
+    // same source values as the template (no coverage call in a stub)
+    def source = meta.karyotype ? 'samplesheet_karyotype' : (sex_karyo[(meta.sex ?: '').toString().toUpperCase()] ? 'samplesheet_sex' : 'default_xx_undetermined')
     """
-    printf 'sample\\tinferred_sex\\tkaryotype\\tsource\\n${meta.id}\\tundetermined\\t${karyo}\\tstub\\n' > ${prefix}.sex.tsv
-    echo '{"sample": "${meta.id}", "karyotype": "${karyo}", "source": "stub"}' > ${prefix}.sex.json
+    printf 'sample\\tinferred_sex\\tkaryotype\\tsource\\n${meta.id}\\tundetermined\\t${karyo}\\t${source}\\n' > ${prefix}.sex.tsv
+    echo '{"sample": "${meta.id}", "karyotype": "${karyo}", "source": "${source}"}' > ${prefix}.sex.json
     echo '${karyo}' > karyotype.txt
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":

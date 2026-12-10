@@ -34,7 +34,8 @@ process DEEPVARIANT_RUNDEEPVARIANT {
     def args = task.ext.args ?: ''
     prefix = task.ext.prefix ?: "${meta.id}"
     def regions = intervals ? "--regions=${intervals}" : ""
-    def par_regions = par_bed ? "--par_regions_bed=${par_bed}" : ""
+    // Lidya: the PAR BED only goes with --haploid_contigs (XY samples); XX samples get neither
+    def par_regions = par_bed && args.contains('--haploid_contigs') ? "--par_regions_bed=${par_bed}" : ""
 
     """
     export MPLCONFIGDIR=\$PWD/.matplotlib
@@ -57,8 +58,13 @@ process DEEPVARIANT_RUNDEEPVARIANT {
     if (workflow.profile.tokenize(',').intersect(['conda', 'mamba']).size() >= 1) {
         error("DEEPVARIANT module does not support Conda. Please use Docker / Singularity / Podman instead.")
     }
+    // Lidya: the stub records the run_deepvariant ploidy arguments the script would pass
+    def args = task.ext.args ?: ''
     prefix = task.ext.prefix ?: "${meta.id}"
+    def regions = intervals ? "--regions=${intervals}" : ""
+    def par_regions = par_bed && args.contains('--haploid_contigs') ? "--par_regions_bed=${par_bed}" : ""
     """
+    echo "run_deepvariant ${args} ${regions} ${par_regions}" > deepvariant_args.txt
     echo "stub" | gzip > ${prefix}.vcf.gz
     echo "stub" | gzip > ${prefix}.vcf.gz.tbi
     echo "stub" | gzip > ${prefix}.g.vcf.gz
