@@ -290,32 +290,28 @@
                 "expected_cn": {
                     "type": "string",
                     "format": "file-path",
-                    "exists": true,
-                    "description": "Expected copy-number BED for sawfish / HiFiCNV, used for every sample. Leave unset to pick the XX or XY BED per sample from the inferred (or samplesheet) karyotype.",
+                    "description": "Expected copy-number BED for sawfish / HiFiCNV, used for every sample. Leave unset to pick the XX or XY BED per sample from the inferred (or samplesheet) karyotype. A path that does not exist fails the sv branch, not the run.",
                     "pattern": "^\\S+\\.bed(\\.gz)?$",
                     "fa_icon": "far fa-file-code"
                 },
                 "cnv_excluded_regions": {
                     "type": "string",
                     "format": "file-path",
-                    "exists": true,
-                    "description": "BED/BED.GZ file of regions to exclude from CNV calling.",
+                    "description": "BED/BED.GZ file of regions to exclude from CNV calling (sawfish). A path that does not exist fails the sv branch, not the run.",
                     "pattern": "^\\S+\\.bed(\\.gz)?$",
                     "fa_icon": "far fa-file-code"
                 },
                 "expected_cn_xx": {
                     "type": "string",
                     "format": "file-path",
-                    "exists": true,
-                    "description": "Expected copy-number BED for XX samples. Default: assets/sawfish/expected_cn/expected_cn.hg38.XX.bed.",
+                    "description": "Expected copy-number BED for XX samples. Default: assets/sawfish/expected_cn/expected_cn.hg38.XX.bed. Also the TRGT ploidy BED. A path that does not exist fails the sv and repeats branches, not the run.",
                     "pattern": "^\\S+\\.bed(\\.gz)?$",
                     "fa_icon": "far fa-file-code"
                 },
                 "expected_cn_xy": {
                     "type": "string",
                     "format": "file-path",
-                    "exists": true,
-                    "description": "Expected copy-number BED for XY samples. Default: assets/sawfish/expected_cn/expected_cn.hg38.XY.bed.",
+                    "description": "Expected copy-number BED for XY samples. Default: assets/sawfish/expected_cn/expected_cn.hg38.XY.bed. Also the TRGT ploidy BED. A path that does not exist fails the sv and repeats branches, not the run.",
                     "pattern": "^\\S+\\.bed(\\.gz)?$",
                     "fa_icon": "far fa-file-code"
                 },

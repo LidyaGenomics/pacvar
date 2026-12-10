@@ -215,8 +215,14 @@ workflow PACVAR {
     ch_multiqc_files = ch_multiqc_files.mix(MOSDEPTH.out.global_txt.collect { it[1] })
     ch_multiqc_files = ch_multiqc_files.mix(MOSDEPTH.out.summary_txt.collect { it[1] })
 
-    def expected_cn_xx_bed = file(params.expected_cn_xx ?: "${projectDir}/assets/sawfish/expected_cn/expected_cn.hg38.XX.bed", checkIfExists: true)
-    def expected_cn_xy_bed = file(params.expected_cn_xy ?: "${projectDir}/assets/sawfish/expected_cn/expected_cn.hg38.XY.bed", checkIfExists: true)
+    // A configured BED that does not exist fails the branches that read it (sv: sawfish,
+    // repeats: TRGT ploidy), never the run (owner rule R3, FAILURE_MODEL.md 3.1.4).
+    def expected_cn_xx_bed = file(params.expected_cn_xx ?: "${projectDir}/assets/sawfish/expected_cn/expected_cn.hg38.XX.bed")
+    def expected_cn_xy_bed = file(params.expected_cn_xy ?: "${projectDir}/assets/sawfish/expected_cn/expected_cn.hg38.XY.bed")
+    def ploidy_config_error = [expected_cn_xx_bed, expected_cn_xy_bed]
+        .findAll { bed -> !bed.exists() }
+        .collect { bed -> "expected copy-number BED not found: ${bed}".toString() }
+        .join('; ')
 
     //
     // Lidya: sex / karyotype per sample. ch_karyotype keeps the BAM's meta, so it joins with
@@ -284,6 +290,10 @@ workflow PACVAR {
     else if (params.workflow == 'wgs' && !trgt_thresholds_file.exists()) {
         trgt_config_error = "disease thresholds not found: ${params.trgt_disease_thresholds}".toString()
     }
+    else if (ploidy_config_error) {
+        // TRGT reads the XX / XY BED as its ploidy BED (must match --karyotype)
+        trgt_config_error = ploidy_config_error
+    }
     if (trgt_config_error && (!params.skip_trgt || params.workflow == 'repeat')) {
         log.warn("TRGT not run (repeats branch failed): ${trgt_config_error}")
     }
@@ -326,6 +336,28 @@ workflow PACVAR {
         }
 
         if (!params.skip_sv) {
+            // sawfish inputs that do not exist (--expected_cn, the XX / XY BEDs,
+            // --cnv_excluded_regions) fail the sv branch only: sawfish gets no sample, the
+            // rest of the run goes on (owner rule R3; was a launch error that stopped the run).
+            def sv_config_missing = []
+            if (params.sv_caller == 'sawfish') {
+                if (params.expected_cn) {
+                    if (!file(params.expected_cn).exists()) {
+                        sv_config_missing << "expected copy-number BED not found: ${params.expected_cn}".toString()
+                    }
+                }
+                else if (ploidy_config_error) {
+                    sv_config_missing << ploidy_config_error
+                }
+                if (params.cnv_excluded_regions && !file(params.cnv_excluded_regions).exists()) {
+                    sv_config_missing << "CNV excluded regions not found: ${params.cnv_excluded_regions}".toString()
+                }
+            }
+            def sv_config_error = sv_config_missing.join('; ')
+            if (sv_config_error) {
+                log.warn("sawfish not run (sv branch failed): ${sv_config_error}")
+            }
+
             //pbsv or sawfish structural variant calling
             // Prepare MAF VCF input only for SAWFISH when SNV calls are available
             if (params.sv_caller == 'sawfish' && !params.skip_snp) {
@@ -346,7 +378,8 @@ workflow PACVAR {
             }
 
             BAM_SV_VARIANT_CALLING(
-                sv_input_bam_ch,
+                // a missing sawfish input: no sample reaches sawfish (sv branch failed below)
+                sv_config_error ? sv_input_bam_ch.filter { _row -> false } : sv_input_bam_ch,
                 sv_input_bai_ch,
                 fasta,
                 fasta_fai,
@@ -358,9 +391,11 @@ workflow PACVAR {
 
             // sawfish reads the DeepVariant VCF as its MAF source: no SNV calls, no sawfish
             // (running it without the MAF would be a different method)
-            st_sv = branchStatus(ch_samples, BAM_SV_VARIANT_CALLING.out.vcf_ch, 'sv',
-                params.sv_caller == 'sawfish' ? 'SAWFISH_JOINTCALL' : 'PBSV_CALL',
-                (params.sv_caller == 'sawfish' && !params.skip_snp) ? [st_snv] : [])
+            st_sv = sv_config_error
+                ? branchConfigFailed(ch_samples, 'sv', 'SAWFISH_JOINTCALL', sv_config_error)
+                : branchStatus(ch_samples, BAM_SV_VARIANT_CALLING.out.vcf_ch, 'sv',
+                    params.sv_caller == 'sawfish' ? 'SAWFISH_JOINTCALL' : 'PBSV_CALL',
+                    (params.sv_caller == 'sawfish' && !params.skip_snp) ? [st_snv] : [])
         }
         else {
             st_sv = branchNotRequested(ch_samples, 'sv', 'SAWFISH_JOINTCALL', '--skip_sv')
