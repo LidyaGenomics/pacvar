@@ -57,6 +57,8 @@ include { BCFTOOLS_STATS                                          } from '../mod
 include { PARAPHASE                                               } from '../modules/nf-core/paraphase/main'
 include { PBSTARPHASE_DIPLOTYPE                                   } from '../modules/local/pbstarphase/diplotype/main'
 include { PHARMCAT                                                } from '../modules/local/pharmcat/main'
+include { MOSDEPTH as MOSDEPTH_PGX                                } from '../modules/nf-core/mosdepth/main'
+include { PGX_COVERAGE_GATE                                       } from '../modules/local/pgx_coverage_gate/main'
 include { MITORSAW_HAPLOTYPE                                      } from '../modules/nf-core/mitorsaw/haplotype/main'
 include { KIVVI as KIVVI_KIV2                                     } from '../modules/nf-core/kivvi/main'
 include { KIVVI as KIVVI_D4Z4                                     } from '../modules/nf-core/kivvi/main'
@@ -898,7 +900,33 @@ workflow PACVAR {
             )
             ch_optional_status = ch_optional_status.mix(
                 optionalStepStatus(starphase_input_ch.map { row -> row[0] }, PBSTARPHASE_DIPLOTYPE.out.json, 'starphase'))
-            st_pgx = branchStatus(ch_samples, PBSTARPHASE_DIPLOTYPE.out.json, 'pgx', 'PBSTARPHASE_DIPLOTYPE',
+
+            //
+            // Lidya: PGx coverage gate (clinical). StarPhase reports the reference diplotype
+            // (*1/*1, Normal metabolizer) for VCF-typed genes with no reads. mosdepth --by over
+            // the StarPhase gene regions (MANE v1.5 Select spans, assets/pgx) on the haplotagged
+            // BAM, then PGX_COVERAGE_GATE marks each StarPhase gene callable / not callable
+            // (mean depth >= --pgx_min_mean_depth and >= --pgx_min_fraction of the gene at
+            // >= --pgx_min_depth reads) in <outdir>/pgx/<id>.pgx_coverage.tsv. Part of the pgx
+            // branch: pgx is ok only with the gate file, so no StarPhase result is delivered
+            // without it. PharmCAT leaves the not-callable genes out of its outside calls.
+            //
+            MOSDEPTH_PGX(
+                phased_bam_bai_ch.map { meta, bam, bai -> [meta, bam, bai, file("${projectDir}/assets/pgx/starphase_genes.hg38.bed", checkIfExists: true)] },
+                fasta,
+                []
+            )
+            PGX_COVERAGE_GATE(
+                PBSTARPHASE_DIPLOTYPE.out.json
+                    .join(MOSDEPTH_PGX.out.regions_bed)
+                    .join(MOSDEPTH_PGX.out.thresholds_bed),
+                file("${projectDir}/assets/pgx/starphase_genes.hg38.bed", checkIfExists: true),
+                file("${projectDir}/assets/pgx/starphase_genes_not_gated.tsv", checkIfExists: true),
+                params.pgx_min_mean_depth,
+                params.pgx_min_depth,
+                params.pgx_min_fraction
+            )
+            st_pgx = branchStatus(ch_samples, PGX_COVERAGE_GATE.out.tsv, 'pgx', 'PBSTARPHASE_DIPLOTYPE',
                 [st_phasing, st_sv])
             ch_branch_status = ch_branch_status.mix(st_pgx)
 
@@ -917,6 +945,7 @@ workflow PACVAR {
                 pharmcat_input_ch = HIPHASE.out.vcfs
                     .join(HIPHASE.out.vcfs_indexes)
                     .join(PBSTARPHASE_DIPLOTYPE.out.pharmcat_tsv)
+                    .join(PGX_COVERAGE_GATE.out.tsv)
                     .join(phased_bam_bai_ch)
 
                 PHARMCAT(
@@ -927,10 +956,10 @@ workflow PACVAR {
                     .mix(optionalStepStatus(pharmcat_input_ch.map { row -> row[0] }, PHARMCAT.out.report_json, 'pharmcat'))
                     .mix(optionalStepNotRun(
                         starphase_input_ch.map { row -> [row[0], 'expected'] }
-                            .join(PBSTARPHASE_DIPLOTYPE.out.pharmcat_tsv.map { row -> [row[0], 'done'] }, remainder: true)
+                            .join(PGX_COVERAGE_GATE.out.tsv.map { row -> [row[0], 'done'] }, remainder: true)
                             .filter { _meta, expected, done -> expected != null && done == null }
                             .map { row -> row[0] },
-                        'pharmcat', 'pb-StarPhase did not finish'))
+                        'pharmcat', 'pb-StarPhase or the PGx coverage gate did not finish'))
                 ch_branch_status = ch_branch_status.mix(
                     branchStatus(ch_samples, PHARMCAT.out.report_json, 'pgx_pharmcat', 'PHARMCAT', [st_pgx]))
             }

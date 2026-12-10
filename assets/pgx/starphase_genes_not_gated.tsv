@@ -1,0 +1,3 @@
+#gene	reason
+HLA-DRB3	HLA-DRB3 is on a GRCh38 alternate locus only (NT_113891.3), not in the primary-assembly BAM; pb-StarPhase types it from the HLA reads itself (NO_READS or ./. when it cannot)
+HLA-DRB4	HLA-DRB4 is on a GRCh38 alternate locus only (NT_167247.2), not in the primary-assembly BAM; pb-StarPhase types it from the HLA reads itself (NO_READS or ./. when it cannot)

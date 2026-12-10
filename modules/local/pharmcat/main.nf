@@ -24,9 +24,18 @@
 //      ambiguous (Multiple / Unknown) are written to <prefix>.pharmcat.starphase_ambiguous.tsv:
 //      for them the PharmCAT report shows PharmCAT's own VCF call (which can look more certain
 //      than StarPhase was), or no call for genes PharmCAT cannot call from a VCF (CYP2D6, HLA).
+//   4. PGx coverage gate (PGX_COVERAGE_GATE, <prefix>.pgx_coverage.tsv): genes with
+//      callable = no (low coverage) are left out of the outside calls, so PharmCAT never
+//      receives StarPhase's reference diplotype for a gene that had no or few reads. PharmCAT
+//      then calls such a gene from the coverage-filtered VCF (positions under min_coverage
+//      removed), which can still be a partial call: the gate file, not the PharmCAT report, is
+//      the source of truth for those genes (libra shows them as not assessable and ignores
+//      their PharmCAT phenotype and guidance). They are listed in
+//      <prefix>.pharmcat.low_coverage.tsv.
 // Outputs: <prefix>.pharmcat.report.{json,html}, .phenotype.json, .match.json, the outside
-// calls actually passed (<prefix>.pharmcat.outside_calls.tsv) and the StarPhase-ambiguous
-// genes (<prefix>.pharmcat.starphase_ambiguous.tsv).
+// calls actually passed (<prefix>.pharmcat.outside_calls.tsv), the StarPhase-ambiguous
+// genes (<prefix>.pharmcat.starphase_ambiguous.tsv) and the outside calls dropped by the
+// coverage gate (<prefix>.pharmcat.low_coverage.tsv).
 // The BAM / VCF contig names must be chr## (GRCh38 UCSC style), as the preprocessed VCF is.
 process PHARMCAT {
     tag "$meta.id"
@@ -38,7 +47,7 @@ process PHARMCAT {
     container 'docker.io/pgkb/pharmcat:3.4.0'
 
     input:
-    tuple val(meta), path(vcf), path(vcf_index), path(outside_tsv), path(bam), path(bai)
+    tuple val(meta), path(vcf), path(vcf_index), path(outside_tsv), path(coverage_tsv), path(bam), path(bai)
     val(min_coverage)
 
     output:
@@ -48,6 +57,7 @@ process PHARMCAT {
     tuple val(meta), path("*.pharmcat.match.json")    , emit: match_json
     tuple val(meta), path("*.pharmcat.outside_calls.tsv"), emit: outside_calls
     tuple val(meta), path("*.pharmcat.starphase_ambiguous.tsv"), emit: starphase_ambiguous
+    tuple val(meta), path("*.pharmcat.low_coverage.tsv"), emit: low_coverage
     tuple val("${task.process}"), val('pharmcat'), eval("pharmcat -version 2>&1 | grep -oE '[0-9]+\\.[0-9]+\\.[0-9]+' | head -n 1"), emit: versions_pharmcat, topic: versions
 
     when:
@@ -85,9 +95,15 @@ process PHARMCAT {
         | awk 'NR == FNR { keep[NR] = \$1; next } /^#/ { print; next } { n++; if (keep[n] == 1) print }' depth_flags.txt - \\
         > ${prefix}.pharmcat.filtered.vcf
 
-    # 3. outside calls PharmCAT can use
-    awk -F '\\t' 'BEGIN { OFS = "\\t" } /^#/ { print; next } NF >= 2 && \$2 !~ /NO_MATCH|NO_READS|Multiple|Unknown/ { print }' \\
-        ${outside_tsv} > ${prefix}.pharmcat.outside_calls.tsv
+    # 3. outside calls PharmCAT can use: not the genes the coverage gate found not callable
+    #    (column `callable` = no in the gate TSV; the column is found by its header name)
+    awk -F '\\t' 'NR == 1 { for (i = 1; i <= NF; i++) col[\$i] = i; if (!("gene" in col) || !("callable" in col)) { print "PharmCAT: no gene / callable column in the coverage gate TSV" > "/dev/stderr"; exit 1 }; next }
+                 \$col["callable"] == "no" { print \$col["gene"] }' ${coverage_tsv} > low_coverage_genes.txt
+    awk -F '\\t' 'BEGIN { OFS = "\\t" } FILENAME == ARGV[1] { low[\$1] = 1; next } /^#/ { print; next } NF >= 2 && \$2 !~ /NO_MATCH|NO_READS|Multiple|Unknown/ && !(\$1 in low) { print }' \\
+        low_coverage_genes.txt ${outside_tsv} > ${prefix}.pharmcat.outside_calls.tsv
+    # outside calls dropped by the coverage gate, listed for the reviewer
+    awk -F '\\t' 'BEGIN { OFS = "\\t" } FILENAME == ARGV[1] { low[\$1] = 1; next } /^#/ { print; next } NF >= 2 && (\$1 in low) { print }' \\
+        low_coverage_genes.txt ${outside_tsv} > ${prefix}.pharmcat.low_coverage.tsv
     # genes StarPhase found ambiguous: not passed, listed for the reviewer
     awk -F '\\t' 'BEGIN { OFS = "\\t" } /^#/ { print; next } NF >= 2 && \$2 ~ /Multiple|Unknown/ { print }' \\
         ${outside_tsv} > ${prefix}.pharmcat.starphase_ambiguous.tsv
@@ -115,5 +131,6 @@ process PHARMCAT {
     echo '{}' > ${prefix}.pharmcat.match.json
     printf '#gene\\tdiplotype\\n' > ${prefix}.pharmcat.outside_calls.tsv
     printf '#gene\\tdiplotype\\n' > ${prefix}.pharmcat.starphase_ambiguous.tsv
+    printf '#gene\\tdiplotype\\n' > ${prefix}.pharmcat.low_coverage.tsv
     """
 }

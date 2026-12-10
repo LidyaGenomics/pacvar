@@ -17,7 +17,7 @@ run() { # tag fake_fail expected_exit [starphase_db [extra args]]
   FAKE_FAIL="$2" "$RIG/run_stub.sh" "$P" "$tag" --starphase_db "${4:-$DB}" "${@:5}" > /dev/null 2>&1; local rc=$?
   if { [ "$3" = 0 ] && [ $rc = 0 ]; } || { [ "$3" != 0 ] && [ $rc != 0 ]; }; then echo "$tag: exit $rc ok"; else echo "$tag: exit $rc, expected $3"; fail=1; fi
 }
-SC="${*:-deepvariant sawfish hiphase methbat trgt mitorsaw multiqc config hificnv nosv core}"
+SC="${*:-deepvariant sawfish hiphase methbat trgt mitorsaw multiqc config hificnv nosv pgxgate pgxdepth core}"
 for s in $SC; do case $s in
   deepvariant) run $s DEEPVARIANT_RUNDEEPVARIANT 0
     row fm-$s snv DEEPVARIANT_RUNDEEPVARIANT failed; row fm-$s sv SAWFISH_JOINTCALL blocked snv
@@ -54,6 +54,14 @@ for s in $SC; do case $s in
     row fm-$s sv SAWFISH_JOINTCALL not_requested; row fm-$s pgx PBSTARPHASE_DIPLOTYPE blocked sv
     row fm-$s pgx_pharmcat PHARMCAT blocked pgx; row fm-$s snv DEEPVARIANT_RUNDEEPVARIANT ok
     row fm-$s phasing HIPHASE ok ;;
+  pgxgate) run $s PGX_COVERAGE_GATE 0
+    # the PGx coverage gate is part of pgx: no gate file -> pgx failed, PharmCAT blocked
+    row fm-$s pgx PGX_COVERAGE_GATE failed; row fm-$s pgx_pharmcat PHARMCAT blocked pgx
+    row fm-$s snv DEEPVARIANT_RUNDEEPVARIANT ok; row fm-$s phasing HIPHASE ok ;;
+  pgxdepth) run $s MOSDEPTH_PGX 0
+    # mosdepth over the PGx genes is a pgx step, not the core MOSDEPTH
+    row fm-$s pgx MOSDEPTH_PGX failed; row fm-$s pgx_pharmcat PHARMCAT blocked pgx
+    row fm-$s snv DEEPVARIANT_RUNDEEPVARIANT ok; row fm-$s repeats TRGT_DISEASE_SUMMARY ok ;;
   core) run $s MOSDEPTH 1
     # a core failure still writes branch_status.tsv (the core row only) and core_failure.tsv
     row fm-$s alignment MOSDEPTH failed

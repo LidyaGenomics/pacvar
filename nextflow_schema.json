@@ -464,6 +464,29 @@
                     "help_text": "The preprocessor writes PGx positions absent from the VCF as 0/0 (--missing-to-ref); positions under this depth are removed so a reference call is only assumed where there were reads (PacBio WDL v3.3.1 default 10).",
                     "fa_icon": "fas fa-filter"
                 },
+                "pgx_min_mean_depth": {
+                    "type": "number",
+                    "default": 10,
+                    "minimum": 0,
+                    "description": "PGx coverage gate: minimum mean depth over a pb-StarPhase gene (haplotagged BAM) for the gene to be callable.",
+                    "help_text": "StarPhase reports the reference diplotype for VCF-typed genes without reads. Genes under this mean depth, or with less than --pgx_min_fraction of their bases at --pgx_min_depth reads, are written as not callable in pgx/<sample>.pgx_coverage.tsv and left out of the PharmCAT outside calls. Default 10, the PacBio WDL v3.3.1 PharmCAT min_coverage.",
+                    "fa_icon": "fas fa-filter"
+                },
+                "pgx_min_depth": {
+                    "type": "integer",
+                    "default": 10,
+                    "minimum": 1,
+                    "description": "PGx coverage gate: read depth a gene base needs to count as covered (mosdepth --thresholds).",
+                    "fa_icon": "fas fa-filter"
+                },
+                "pgx_min_fraction": {
+                    "type": "number",
+                    "default": 0.9,
+                    "minimum": 0,
+                    "maximum": 1,
+                    "description": "PGx coverage gate: fraction of a gene's bases that need --pgx_min_depth reads for the gene to be callable.",
+                    "fa_icon": "fas fa-filter"
+                },
                 "skip_mitorsaw": {
                     "type": "boolean",
                     "default": false,

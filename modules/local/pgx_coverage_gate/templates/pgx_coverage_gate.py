@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+#
+# Lidya: PGx coverage gate. pb-StarPhase types most genes from the small-variant VCF alone and
+# reports the reference diplotype (for example *1/*1, Normal metabolizer) for a gene that has no
+# reads at all, because a non-gVCF has no record there either way. Only CYP2D6 and HLA, typed
+# from the BAM, report NO_READS. This step decides per StarPhase gene whether the gene was
+# covered well enough to trust a call, from mosdepth --by over the gene regions
+# (assets/pgx/starphase_genes.hg38.bed, MANE v1.5 Select transcript spans) with
+# --thresholds <min_depth>:
+#
+#   callable = yes  when mean depth >= min_mean_depth AND the fraction of gene bases at
+#                   >= min_depth reads is >= min_fraction
+#   callable = no   otherwise (the reason names the failed condition and the numbers)
+#   callable = not_gated  for the genes listed in starphase_genes_not_gated.tsv (not on the
+#                   GRCh38 primary assembly; StarPhase types them from reads and says NO_READS)
+#
+# Defaults 10x / 10x / 0.9 (docs/output.md "PGx coverage gate" gives the reasoning).
+#
+# A StarPhase gene that is in neither asset file, or a region mosdepth did not report, fails the
+# step (exit 1): never an unmeasured gene passed as callable.
+#
+# Writes <prefix>.pgx_coverage.tsv (header + one row per StarPhase gene, StarPhase order).
+# This file is a Nextflow template: no dollar signs or backslashes outside the placeholder lines
+# at the bottom.
+
+import gzip
+import json
+import sys
+
+TAB = chr(9)
+NL = chr(10)
+
+COLUMNS = ["gene", "chrom", "start", "end", "length_bp", "mean_depth", "fraction_at_min_depth",
+           "min_mean_depth", "min_depth", "min_fraction", "callable", "reason"]
+
+
+class GateError(Exception):
+    pass
+
+
+def open_text(path):
+    return gzip.open(path, "rt") if path.endswith(".gz") else open(path)
+
+
+def starphase_genes(path):
+    with open(path) as handle:
+        data = json.load(handle)
+    details = data.get("gene_details") if isinstance(data, dict) else None
+    if not isinstance(details, dict):
+        raise GateError(path + ": no gene_details object")
+    return list(details.keys())
+
+
+def read_bed(path):
+    """{gene: (chrom, start, end)} of the gene-region BED."""
+    regions = {}
+    with open_text(path) as handle:
+        for line in handle:
+            if not line.strip() or line.startswith("#"):
+                continue
+            cols = line.rstrip(NL).split(TAB)
+            if len(cols) < 4:
+                raise GateError(path + ": fewer than 4 columns: " + line.strip())
+            if cols[3] in regions:
+                raise GateError(path + ": gene " + cols[3] + " listed twice")
+            regions[cols[3]] = (cols[0], int(cols[1]), int(cols[2]))
+    return regions
+
+
+def read_not_gated(path):
+    out = {}
+    with open(path) as handle:
+        for line in handle:
+            if not line.strip() or line.startswith("#"):
+                continue
+            cols = line.rstrip(NL).split(TAB)
+            out[cols[0]] = cols[1] if len(cols) > 1 and cols[1] else "not measured"
+    return out
+
+
+def read_mosdepth(path, value_col):
+    """{(chrom, start, end, name): value} from a mosdepth regions / thresholds BED."""
+    out = {}
+    with open_text(path) as handle:
+        for line in handle:
+            if not line.strip() or line.startswith("#"):
+                continue
+            cols = line.rstrip(NL).split(TAB)
+            if len(cols) <= value_col:
+                raise GateError(path + ": short line: " + line.strip())
+            out[(cols[0], int(cols[1]), int(cols[2]), cols[3])] = float(cols[value_col])
+    return out
+
+
+def fmt(value, digits):
+    return ("{:." + str(digits) + "f}").format(value)
+
+
+def gate(starphase_json, bed, not_gated_tsv, regions_bed, thresholds_bed, prefix,
+         min_mean_depth, min_depth, min_fraction):
+    genes = starphase_genes(starphase_json)
+    regions = read_bed(bed)
+    not_gated = read_not_gated(not_gated_tsv)
+    means = read_mosdepth(regions_bed, 4)
+    at_depth = read_mosdepth(thresholds_bed, 4)
+    both = sorted(set(regions) & set(not_gated))
+    if both:
+        raise GateError("genes both gated and not gated: " + ", ".join(both))
+    unknown = [g for g in genes if g not in regions and g not in not_gated]
+    if unknown:
+        raise GateError("pb-StarPhase genes without a gate region or a not-gated reason: "
+                        + ", ".join(unknown) + " (add them to assets/pgx)")
+    rows = []
+    for gene in genes:
+        base = {"gene": gene, "min_mean_depth": fmt(min_mean_depth, 1), "min_depth": str(min_depth),
+                "min_fraction": fmt(min_fraction, 2)}
+        if gene in not_gated:
+            base.update({"chrom": ".", "start": ".", "end": ".", "length_bp": ".",
+                         "mean_depth": ".", "fraction_at_min_depth": ".",
+                         "callable": "not_gated", "reason": not_gated[gene]})
+            rows.append(base)
+            continue
+        chrom, start, end = regions[gene]
+        key = (chrom, start, end, gene)
+        if key not in means or key not in at_depth:
+            raise GateError("mosdepth reported no depth for " + gene + " " + chrom + ":"
+                            + str(start) + "-" + str(end))
+        length = end - start
+        mean = means[key]
+        fraction = at_depth[key] / length if length > 0 else 0.0
+        failed = []
+        if mean < min_mean_depth:
+            failed.append("mean depth " + fmt(mean, 1) + "x is under " + fmt(min_mean_depth, 1) + "x")
+        if fraction < min_fraction:
+            failed.append(fmt(100 * fraction, 1) + "% of the gene has " + str(min_depth)
+                          + " or more reads, under " + fmt(100 * min_fraction, 0) + "%")
+        base.update({"chrom": chrom, "start": str(start), "end": str(end), "length_bp": str(length),
+                     "mean_depth": fmt(mean, 2), "fraction_at_min_depth": fmt(fraction, 4),
+                     "callable": "no" if failed else "yes",
+                     "reason": "; ".join(failed) if failed else "."})
+        rows.append(base)
+    with open(prefix + ".pgx_coverage.tsv", "w") as out:
+        out.write(TAB.join(COLUMNS) + NL)
+        for row in rows:
+            out.write(TAB.join(row[c] for c in COLUMNS) + NL)
+    return rows
+
+
+def write_versions(process):
+    """versions.yml for Nextflow: eval outputs are not allowed with a Python template."""
+    import platform
+    with open("versions.yml", "w") as out:
+        out.write(chr(34) + process + chr(34) + ":" + NL + "    python: " + platform.python_version() + NL)
+
+
+def main(argv):
+    if len(argv) != 9:
+        sys.stderr.write("usage: pgx_coverage_gate.py <pbstarphase.json> <genes.bed> <not_gated.tsv> "
+                         "<mosdepth.regions.bed.gz> <mosdepth.thresholds.bed.gz> <prefix> "
+                         "<min_mean_depth> <min_depth> <min_fraction>" + NL)
+        return 2
+    try:
+        rows = gate(argv[0], argv[1], argv[2], argv[3], argv[4], argv[5],
+                    float(argv[6]), int(argv[7]), float(argv[8]))
+    except (GateError, ValueError, OSError) as exc:
+        sys.stderr.write("PGx coverage gate: " + str(exc) + NL)
+        return 1
+    low = [r["gene"] for r in rows if r["callable"] == "no"]
+    if low:
+        sys.stderr.write("PGx coverage gate: not callable (low coverage): " + ", ".join(low) + NL)
+    return 0
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1:
+        sys.exit(main(sys.argv[1:]))
+    write_versions("${task.process}")
+    sys.exit(main(["${starphase_json}", "${bed}", "${not_gated}", "${regions_bed}", "${thresholds_bed}", "${prefix}", "${min_mean_depth}", "${min_depth}", "${min_fraction}"]))

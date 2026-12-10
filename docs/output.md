@@ -36,6 +36,7 @@ The pipeline is built using [Nextflow](https://www.nextflow.io/) and processes d
   - [Kivvi](#kivvi) - LPA KIV2 and FSHD D4Z4 repeat copy number (`--skip_kivvi` to turn off)
   - [MitorSaw](#mitorsaw) - Mitochondrial variants with heteroplasmy (`--skip_mitorsaw` to turn off)
   - [pb-StarPhase](#pb-starphase) - Pharmacogenomic diplotypes (CPIC genes, CYP2D6, HLA) (`--starphase_db` needed; `--skip_starphase` to turn off)
+  - [PGx coverage gate](#pgx-coverage-gate) - Per-gene depth over the pb-StarPhase genes; low-coverage genes are not callable
   - [PharmCAT](#pharmcat) - Phenotypes and CPIC / DPWG prescribing guidance from the pb-StarPhase diplotypes (`--skip_pharmcat` to turn off)
 - Repeat workflow
   - [TRGT](#trgt) - Genotype and plot tandem repeats
@@ -464,6 +465,59 @@ genes: 23 CPIC variant-based genes, 11 HLA genes and CYP2D6 (CPIC API 2026-10-30
 pb-StarPhase is under the PacBio Software License; the database carries CPIC, PharmVar and
 IMGT/HLA terms.
 
+### PGx coverage gate
+
+Lidya addition (clinical safety). pb-StarPhase types most genes from the small-variant VCF
+alone. A VCF without a record at a gene means "no variant" and "no reads" alike, so StarPhase
+reports the reference diplotype (`*1/*1`, which PharmCAT turns into "Normal metabolizer") for a
+gene that was never sequenced. Only CYP2D6 and HLA, typed from the BAM, say `NO_READS`. The
+gate measures every StarPhase gene in the haplotagged BAM and says whether a call there can
+be trusted:
+
+1. `MOSDEPTH_PGX`: mosdepth `--by assets/pgx/starphase_genes.hg38.bed --thresholds <pgx_min_depth>`
+   (exact per-base depth, no `--fast-mode`; default read filter: unmapped, secondary, QC-fail
+   and duplicate reads excluded, MAPQ 0 kept, the same reads `samtools bedcov` counts for the
+   PharmCAT position filter). The regions are the MANE v1.5 Select transcript spans (exons and
+   introns) of the 35 StarPhase genes, MT-RNR1 from rCRS; source and regeneration in
+   `assets/pgx/README.md`. HLA-DRB3 and HLA-DRB4 exist on GRCh38 alternate loci only, which the
+   primary-assembly BAM does not have; they are `not_gated` (StarPhase types them from the HLA
+   reads and reports `NO_READS` or `./.` itself).
+2. `PGX_COVERAGE_GATE`: a gene is **callable** when its mean depth is at least
+   `--pgx_min_mean_depth` (default 10) **and** at least `--pgx_min_fraction` (default 0.9) of
+   its bases have `--pgx_min_depth` (default 10) or more reads. Otherwise it is **not
+   callable**, and the row says which condition failed, with the numbers.
+
+Why these defaults: 10x is the depth PacBio HiFi-human-WGS-WDL v3.3.1 required at each PharmCAT
+position (`min_coverage` 10, kept here as `--pharmcat_min_coverage`), so the gene-level gate and
+the position-level filter use the same depth. A mean alone can hide an uncovered part of a gene
+(a gene at 20x mean can have a stretch with no reads where its defining variants sit), so the
+breadth condition asks for 90% of the gene at that depth, the "% of bases at >= N x" form of the
+usual clinical coverage metric. HiFi WGS for germline use is sequenced at 20x or more (PacBio's
+germline designs target about 30x), so a gene that fails either condition is far below the run's own depth. Both
+values are parameters; a change is a pipeline change and goes through review like any other.
+Known consequence: chrX genes (G6PD) in an XY sample have half the autosomal depth, so at a
+genome depth near 20x they can fall under the gate and are then reported not assessable rather
+than typed from a thin hemizygous pileup.
+
+What follows from a not-callable gene: PharmCAT does not receive its StarPhase diplotype as an
+outside call (see [PharmCAT](#pharmcat) step 4), and libra shows the gene as not assessable,
+never with a phenotype, whatever StarPhase or PharmCAT wrote for it. CYP2D6 / HLA `NO_READS`
+calls are unchanged (StarPhase's own no-call). The gate is part of the `pgx` branch: a gate
+failure (a StarPhase gene in neither asset file, a missing mosdepth region) fails `pgx`, and
+`pgx_pharmcat` is then blocked; no StarPhase result is delivered without its gate file.
+
+<details markdown="1">
+<summary>Output files</summary>
+
+- `pgx/`
+  - `<sample>.pgx_coverage.tsv`: one row per StarPhase gene, in StarPhase order: `gene`,
+    `chrom`, `start`, `end` (BED, 0-based half-open), `length_bp`, `mean_depth`,
+    `fraction_at_min_depth`, the three thresholds used (`min_mean_depth`, `min_depth`,
+    `min_fraction`), `callable` (`yes`, `no`, `not_gated`) and `reason` (`.` when callable; the
+    failed conditions with their numbers; the not-gated reason)
+
+</details>
+
 ### PharmCAT
 
 [PharmCAT](https://pharmcat.clinpgx.org) 3.4.0 turns diplotypes into phenotypes and prescribing
@@ -492,6 +546,12 @@ finished, in the official `pgkb/pharmcat:3.4.0` image:
    which can look more certain than StarPhase was, or no call for genes PharmCAT cannot call
    from a VCF (CYP2D6, HLA-A, HLA-B). These genes are listed in
    `<sample>.pharmcat.starphase_ambiguous.tsv` so a reviewer can see them.
+4. Genes the [PGx coverage gate](#pgx-coverage-gate) found not callable are left out of the
+   outside calls (listed in `<sample>.pharmcat.low_coverage.tsv`), so StarPhase's reference
+   diplotype for an unsequenced gene never reaches PharmCAT. PharmCAT then calls such a gene
+   from the coverage-filtered VCF, which can still be a partial call: for these genes the gate
+   file, not the PharmCAT report, decides (libra shows them as not assessable and ignores
+   their PharmCAT phenotype and guidance).
 
 PharmCAT is optional: a failed task is ignored at once (only an out-of-memory kill is retried,
 once) (`pharmcat failed` in `pipeline_info/<sample>.optional_failures.tsv`; `not_run` when
@@ -511,6 +571,8 @@ pb-StarPhase did not run or did not finish). The BAM and VCF must use `chr##` co
   - `<sample>.pharmcat.starphase_ambiguous.tsv`: the StarPhase rows not passed because
     StarPhase found the gene ambiguous (`Multiple` / `Unknown`); the report shows PharmCAT's
     own VCF call (or no call) for these genes
+  - `<sample>.pharmcat.low_coverage.tsv`: the StarPhase rows not passed because the coverage
+    gate found the gene not callable
 
 </details>
 
