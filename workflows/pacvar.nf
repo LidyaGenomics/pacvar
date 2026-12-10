@@ -579,8 +579,9 @@ workflow PACVAR {
                 vep_cache,
                 []
             )
-            // Lidya failure model: an ignored VEP failure gets a status row (never silent).
-            ch_branch_status = ch_branch_status.mix(branchStatus(ch_samples, VCF_ANNOTATE_ENSEMBLVEP_SNP.out.vcf_tbi.map { row -> [row[0] - row[0].subMap('file_name'), row[1]] }, 'vep_snv', 'ENSEMBLVEP_VEP', phasing_upstream))
+            // Lidya failure model: an ignored VEP failure gets a status row (never silent);
+            // blocked, not failed, when the SNV calls or the phasing it reads did not finish.
+            ch_branch_status = ch_branch_status.mix(branchStatus(ch_samples, VCF_ANNOTATE_ENSEMBLVEP_SNP.out.vcf_tbi.map { row -> [row[0] - row[0].subMap('file_name'), row[1]] }, 'vep_snv', 'ENSEMBLVEP_VEP', [st_snv] + phasing_upstream))
         }
 
         // Annotate SVs only after the combined HiPhase stage has completed.
@@ -598,7 +599,7 @@ workflow PACVAR {
                 vep_cache,
                 []
             )
-            ch_branch_status = ch_branch_status.mix(branchStatus(ch_samples, VCF_ANNOTATE_ENSEMBLVEP_SV.out.vcf_tbi.map { row -> [row[0] - row[0].subMap('file_name'), row[1]] }, 'vep_sv', 'ENSEMBLVEP_VEP', phasing_upstream))
+            ch_branch_status = ch_branch_status.mix(branchStatus(ch_samples, VCF_ANNOTATE_ENSEMBLVEP_SV.out.vcf_tbi.map { row -> [row[0] - row[0].subMap('file_name'), row[1]] }, 'vep_sv', 'ENSEMBLVEP_VEP', [st_sv] + phasing_upstream))
         }
 
         if (!params.skip_hificnv) {
@@ -637,7 +638,7 @@ workflow PACVAR {
             ch_cnv_vcf = BAM_CNV_VARIANT_CALLING.out.vcf_indexed.map { meta, vcf, _tbi -> [meta, vcf] }
             // Lidya failure model: HiFiCNV is not a Genesus source (sawfish is); its ignored
             // failure still gets a status row so it is never silent when turned on.
-            st_hificnv = branchStatus(ch_samples, ch_cnv_vcf.map { row -> [row[0] - row[0].subMap('file_name'), row[1]] }, 'hificnv', 'HIFICNV', phasing_upstream)
+            st_hificnv = branchStatus(ch_samples, ch_cnv_vcf.map { row -> [row[0] - row[0].subMap('file_name'), row[1]] }, 'hificnv', 'HIFICNV', (params.skip_snp ? [] : [st_snv]) + phasing_upstream)
             ch_branch_status = ch_branch_status.mix(st_hificnv)
 
             if (!params.skip_ensemblvep) {

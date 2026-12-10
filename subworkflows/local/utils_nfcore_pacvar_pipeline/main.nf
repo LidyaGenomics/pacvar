@@ -181,6 +181,11 @@ workflow PIPELINE_COMPLETION {
 
     workflow.onError {
         log.error "Pipeline failed. Please refer to troubleshooting docs for common issues: https://nf-co.re/docs/running/troubleshooting"
+        // Lidya failure model: write the core row here as well, so branch_status.tsv and
+        // core_failure.tsv exist even when the run ends before onComplete can run (a
+        // terminated run, a failing completion email). Idempotent: an existing
+        // branch_status.tsv is kept, core_failure.tsv gets the same row again.
+        writeCoreFailureStatus(outdir)
     }
 }
 
