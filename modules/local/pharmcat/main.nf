@@ -99,7 +99,11 @@ process PHARMCAT {
     #    (column `callable` = no in the gate TSV; the column is found by its header name)
     awk -F '\\t' 'NR == 1 { for (i = 1; i <= NF; i++) col[\$i] = i; if (!("gene" in col) || !("callable" in col)) { print "PharmCAT: no gene / callable column in the coverage gate TSV" > "/dev/stderr"; exit 1 }; next }
                  \$col["callable"] == "no" { print \$col["gene"] }' ${coverage_tsv} > low_coverage_genes.txt
-    awk -F '\\t' 'BEGIN { OFS = "\\t" } FILENAME == ARGV[1] { low[\$1] = 1; next } /^#/ { print; next } NF >= 2 && \$2 !~ /NO_MATCH|NO_READS|Multiple|Unknown/ && !(\$1 in low) { print }' \\
+    #    pb-StarPhase brackets linked / hybrid alleles ("*1/[*80+*28]", "*5/[*68 + *4]") and
+    #    PharmCAT rejects the bracketed name (UGT1A1 read "n/a", CYP2D6 hybrids "Indeterminate";
+    #    staging benchmark 2026-12-12, pacbio_build/benchmark/PGX.md). Drop the brackets, keep the
+    #    spaces: "*5/*68 + *4" is the form PharmCAT resolves.
+    awk -F '\\t' 'BEGIN { OFS = "\\t" } FILENAME == ARGV[1] { low[\$1] = 1; next } /^#/ { print; next } NF >= 2 && \$2 !~ /NO_MATCH|NO_READS|Multiple|Unknown/ && !(\$1 in low) { gsub(/\\[/, "", \$2); gsub(/\\]/, "", \$2); print }' \\
         low_coverage_genes.txt ${outside_tsv} > ${prefix}.pharmcat.outside_calls.tsv
     # outside calls dropped by the coverage gate, listed for the reviewer
     awk -F '\\t' 'BEGIN { OFS = "\\t" } FILENAME == ARGV[1] { low[\$1] = 1; next } /^#/ { print; next } NF >= 2 && (\$1 in low) { print }' \\
