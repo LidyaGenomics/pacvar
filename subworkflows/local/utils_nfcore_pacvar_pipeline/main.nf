@@ -360,7 +360,7 @@ def failedTaskBranch(String full) {
         [/^MITORSAW_HAPLOTYPE$/, 'mito'],
         [/^(PBSTARPHASE_DIPLOTYPE|MOSDEPTH_PGX|PGX_COVERAGE_GATE)$/, 'pgx'],
         [/^PHARMCAT$/, 'pgx_pharmcat'],
-        [/^(FASTQC|SAMTOOLS_STATS|SAMTOOLS_FLAGSTAT|BCFTOOLS_STATS|MULTIQC)$/, 'qc'],
+        [/^(FASTQC|SAMTOOLS_STATS|SAMTOOLS_FLAGSTAT|BCFTOOLS_STATS|MULTIQC|MOSDEPTH_TARGETS|TARGET_QC)$/, 'qc'],
     ]
     def hit = table.find { pair -> simple ==~ pair[0] || full ==~ pair[0] }
     return hit ? hit[1] : null
@@ -437,7 +437,7 @@ def coreFailureInfo(String report) {
 
 def coreFailureBranch(String step) {
     if (step == 'INFER_SEX') { return 'karyotype' }
-    if (step in ['PBMM2_ALIGN', 'SAMTOOLS_SORT', 'SAMTOOLS_INDEX', 'MOSDEPTH', 'LIMA', 'PBTK_PBMERGE']) { return 'alignment' }
+    if (step in ['PBMM2_ALIGN', 'SAMTOOLS_SORT', 'SAMTOOLS_INDEX', 'MOSDEPTH', 'LIMA', 'PBTK_PBMERGE', 'CAPTURE_TARGETS', 'CAPTURE_READS', 'PBMARKDUP']) { return 'alignment' }
     return 'core'
 }
 
@@ -519,6 +519,48 @@ def kivviCoverageNote(status, mean_cov, min_cov) {
 //
 def validateInputParameters() {
     genomeExistsError()
+    validateAssayParameters()
+}
+
+//
+// Lidya: --assay capture (hybrid capture) needs a target BED and the sample sex; the capture
+// parameters mean nothing without it. Every problem stops the run at launch with the reason:
+// no silent fallback to WGS behaviour, no ignored parameter.
+//
+def validateAssayParameters() {
+    def assay = (params.assay ?: 'wgs').toString()
+    if (!(assay in ['wgs', 'capture'])) {
+        error("--assay must be wgs or capture, got '${assay}'")
+    }
+    if (assay != 'capture') {
+        def stray = [targets: params.targets, sex: params.sex].findAll { _k, v -> v }.keySet()
+        if (stray) {
+            error("${stray.collect { k -> "--${k}" }.join(', ')}: used only with --assay capture (this run is --assay ${assay}). Remove them, or add --assay capture.")
+        }
+        return
+    }
+    def problems = []
+    if (params.workflow != 'wgs') {
+        problems << "--assay capture runs with --workflow wgs only (got --workflow ${params.workflow})"
+    }
+    if (!params.targets) {
+        problems << '--targets <panel target BED> is required with --assay capture (DeepVariant regions, SV call filter and coverage QC are all taken from it)'
+    }
+    else if (!file(params.targets).exists()) {
+        problems << "--targets file not found: ${params.targets}"
+    }
+    if (!(params.sex in ['XX', 'XY'])) {
+        problems << "--sex XX or --sex XY is required with --assay capture (sex is not inferred from panel coverage; got '${params.sex ?: ''}')"
+    }
+    if (params.intervals) {
+        problems << '--intervals cannot be combined with --assay capture: DeepVariant regions come from --targets plus --target_padding'
+    }
+    if (!(params.target_padding instanceof Integer) || params.target_padding < 0) {
+        problems << "--target_padding must be a whole number >= 0 (got '${params.target_padding}')"
+    }
+    if (problems) {
+        error("--assay capture:\n  " + problems.join('\n  '))
+    }
 }
 
 //

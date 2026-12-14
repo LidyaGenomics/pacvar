@@ -35,6 +35,8 @@ IMAGES=(
     "community.wave.seqera.io/library/htslib_samtools:1.23.1--5b6bb4ede7e612e5"
     "quay.io/biocontainers/lima:2.12.0--h9ee0642_1"
     "quay.io/biocontainers/pbtk:3.1.1--h9ee0642_0"
+    # --assay capture (hybrid capture): PCR duplicate marking
+    "quay.io/biocontainers/pbmarkdup:1.2.0--h9ee0642_0"
     # small variants
     "docker.io/google/deepvariant:1.10.0"
     "community.wave.seqera.io/library/gatk4_gcnvkernel:edb12e4f0bf02cd3"

@@ -545,6 +545,35 @@
                     "description": "Option to choose which workflow type to run",
                     "enum": ["wgs", "repeat"],
                     "fa_icon": "fas fa-map-signs"
+                },
+                "assay": {
+                    "type": "string",
+                    "default": "wgs",
+                    "description": "Assay of the HiFi data: wgs (whole genome, default) or capture (hybrid capture panel, e.g. Twist). Only with --workflow wgs.",
+                    "help_text": "capture: PCR duplicates marked with pbmarkdup before alignment, DeepVariant on --targets plus --target_padding, sawfish with --disable-cnv and calls kept on the padded targets, pb-StarPhase with --infer-connections --normalize-d6-only, coverage QC against the targets. TRGT, Kivvi, MitorSaw, Paraphase, HiFiCNV, methylation and sex inference do not run and are reported as not run for this assay. Needs --targets and --sex.",
+                    "enum": ["wgs", "capture"],
+                    "fa_icon": "fas fa-bullseye"
+                },
+                "targets": {
+                    "type": "string",
+                    "format": "file-path",
+                    "exists": true,
+                    "pattern": "^\\S+\\.bed$",
+                    "description": "Panel target BED (required with --assay capture). Primary contigs only; checked against the reference .fai.",
+                    "fa_icon": "fas fa-bullseye"
+                },
+                "target_padding": {
+                    "type": "integer",
+                    "default": 3000,
+                    "minimum": 0,
+                    "description": "Bases added on both sides of each target for DeepVariant and the SV call filter (--assay capture). PacBio SMRT Link Target Enrichment default: 3000.",
+                    "fa_icon": "fas fa-arrows-alt-h"
+                },
+                "sex": {
+                    "type": "string",
+                    "description": "Karyotype of every sample, XX or XY (required with --assay capture: not inferred from panel coverage). A sample sheet karyotype / sex value must agree with it.",
+                    "enum": ["XX", "XY"],
+                    "fa_icon": "fas fa-venus-mars"
                 }
             },
             "fa_icon": "fas fa-map-signs"

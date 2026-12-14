@@ -38,6 +38,7 @@ The pipeline is built using [Nextflow](https://www.nextflow.io/) and processes d
   - [pb-StarPhase](#pb-starphase) - Pharmacogenomic diplotypes (CPIC genes, CYP2D6, HLA) (`--starphase_db` needed; `--skip_starphase` to turn off)
   - [PGx coverage gate](#pgx-coverage-gate) - Per-gene depth over the pb-StarPhase genes; low-coverage genes are not callable
   - [PharmCAT](#pharmcat) - Phenotypes and CPIC / DPWG prescribing guidance from the pb-StarPhase diplotypes (`--skip_pharmcat` to turn off)
+  - [Target QC](#target-qc-assay-capture) - `--assay capture` only: PCR duplicate table and coverage against the panel targets
 - Repeat workflow
   - [TRGT](#trgt) - Genotype and plot tandem repeats
   - [SAMTools sort](#samtools) - Sort BAM files
@@ -748,6 +749,40 @@ VEP runs in **offline mode** using a local cache to improve performance and ensu
 - **Protein_position:** The relative position of the affected amino acid within the protein sequence.
 - **CLIN_SIG:** ClinVar Significance based on NCBI ClinVar (e.g., `pathogenic`, `benign`, `uncertain_significance`).
 - **HGVSc/HGVSp:** Standardized nomenclature for the variant at the coding and protein levels.
+
+### Target QC (`--assay capture`)
+
+<details markdown="1">
+<summary>Output files</summary>
+
+- `target_qc/`
+  - `targets.bed`: the `--targets` intervals after checking, sorted, overlapping ones merged (names joined with `,`).
+  - `targets.padded.bed`: the targets padded by `--target_padding` and merged: DeepVariant `--regions` and the SV call filter.
+  - `targets.summary.tsv`: interval counts and bases before / after merging and padding.
+  - `<sample>.markdup.pbmarkdup.txt`: the pbmarkdup table (reads, unique molecules, duplicate reads per library).
+  - `<sample>.target_qc.tsv`: one `metric<TAB>value` row per metric (below).
+  - `<sample>.target_coverage.tsv`: per target `chrom start end name length_bp mean_depth pct_bases_10x pct_bases_20x pct_bases_30x`.
+
+</details>
+
+The metric set follows PacBio SMRT Link Target Enrichment. Depths come from mosdepth over
+`targets.bed` (unmapped, secondary, QC-fail and duplicate reads excluded). Read counts come
+from the BAM:
+
+| Metric | Meaning |
+|---|---|
+| `reads`, `mapped_reads` | primary records, and those mapped |
+| `median_read_length` | median primary read length |
+| `duplicate_reads`, `pct_duplicate_reads` | mapped primary reads flagged by pbmarkdup, and their share of mapped primary reads |
+| `unique_mapped_reads` | mapped primary reads that are not duplicates (the on-target denominator, as SMRT Link since v25.2) |
+| `on_target_reads`, `pct_on_target_reads` | unique mapped reads whose alignment overlaps a target |
+| `on_target_reads_padded`, `pct_on_target_reads_padded` | the same against targets + padding |
+| `pct_on_target_bases_padded` | aligned bases of unique mapped reads inside targets + padding |
+| `targets`, `target_bases`, `mean_target_coverage` | merged targets, their bases, length-weighted mean depth |
+| `pct_target_bases_10x` / `20x` / `30x` | target bases at or above each depth |
+| `targets_mean_below_10x` / `20x` / `30x` | targets whose mean depth is below each depth |
+
+`branch_status.tsv` gets `qc` rows for `MOSDEPTH_TARGETS` and `TARGET_QC`.
 
 ### MultiQC
 

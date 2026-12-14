@@ -34,6 +34,10 @@ include { BAM_CNV_VARIANT_CALLING           } from '../subworkflows/local/bam_cn
 include { REPEAT_CHARACTERIZATION           } from '../subworkflows/local/repeat_characterization'
 include { BAM_M6A_ADDNUCLEOSOMES_FIBERTOOLS } from '../subworkflows/local/bam_m6a_addnucleosomes_fibertools'
 include { INFER_SEX                         } from '../modules/local/infer_sex/main'
+include { CAPTURE_TARGETS                   } from '../modules/local/capture_targets/main'
+include { CAPTURE_READS                     } from '../modules/local/capture_reads/main'
+include { PBMARKDUP                         } from '../modules/local/pbmarkdup/main'
+include { TARGET_QC                         } from '../modules/local/target_qc/main'
 
 /*
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -65,6 +69,9 @@ include { KIVVI as KIVVI_D4Z4                                     } from '../mod
 include { BCFTOOLS_SORT as BCFTOOLS_SORT_KIVVI                    } from '../modules/nf-core/bcftools/sort/main'
 include { METHBAT_PILEUP                                          } from '../modules/local/methbat/pileup/main'
 include { METHBAT_PROFILE                                         } from '../modules/local/methbat/profile/main'
+// Lidya --assay capture. Keep this include last: an alias of a module with eval outputs adds
+// Nextflow eval variables, and included earlier it renumbers them in the WGS processes.
+include { MOSDEPTH as MOSDEPTH_TARGETS                            } from '../modules/nf-core/mosdepth/main'
 
 /*
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -106,6 +113,14 @@ workflow PACVAR {
     // read its output stop (each reported as blocked).
     ch_branch_status = channel.empty()
 
+    // Lidya: --assay capture (hybrid capture panel, e.g. Twist; checked at launch by
+    // validateAssayParameters). Every capture difference below is behind `capture`; with
+    // --assay wgs (the default) the run is the WGS run as before. Steps that do not apply to
+    // capture data get a not_requested row whose detail starts "not run for this assay".
+    def capture = params.assay == 'capture'
+    def capture_off = { reason -> "not run for this assay (--assay capture): ${reason}".toString() }
+    def capture_methylation_reason = 'post-capture PCR copies carry no methylation, so the MM/ML tags in the reads are ignored'
+
     // demultiplexing
     if (!params.skip_demultiplexing) {
         ch_barcode = channel.value(file(params.barcodes))
@@ -144,7 +159,28 @@ workflow PACVAR {
         }
     }
 
-    PBMM2_ALIGN(pbmm2_input_filter_ch, fasta)
+    // Lidya --assay capture: check and pad the target BED (core: an invalid BED stops the run),
+    // then mark PCR duplicates on the reads before pbmm2, as PacBio SMRT Link Target
+    // Enrichment does (pbmm2 keeps the 0x400 flag; DeepVariant, mosdepth, samtools bedcov skip
+    // flagged reads). CAPTURE_READS turns an aligned upload back into its primary reads,
+    // which pbmarkdup needs (one record per read).
+    if (capture) {
+        CAPTURE_TARGETS(
+            file(params.targets, checkIfExists: true),
+            fasta_fai.map { _meta, fai -> fai },
+            params.target_padding)
+        ch_capture_targets = CAPTURE_TARGETS.out.targets
+        ch_capture_padded  = CAPTURE_TARGETS.out.padded
+
+        CAPTURE_READS(pbmm2_input_filter_ch)
+        PBMARKDUP(CAPTURE_READS.out.bam)
+        pbmm2_reads_ch = PBMARKDUP.out.bam
+    }
+    else {
+        pbmm2_reads_ch = pbmm2_input_filter_ch
+    }
+
+    PBMM2_ALIGN(pbmm2_reads_ch, fasta)
 
     // merge hifi and fail bams for repeat workflow
     if (params.workflow == 'wgs') {
@@ -218,6 +254,23 @@ workflow PACVAR {
     ch_multiqc_files = ch_multiqc_files.mix(MOSDEPTH.out.global_txt.collect { it[1] })
     ch_multiqc_files = ch_multiqc_files.mix(MOSDEPTH.out.summary_txt.collect { it[1] })
 
+    // Lidya --assay capture: coverage QC against the targets (SMRT Link Target Enrichment
+    // metrics), <outdir>/target_qc/<id>.target_qc.tsv and <id>.target_coverage.tsv. QC branch:
+    // a failure is recorded, the run goes on.
+    if (capture) {
+        MOSDEPTH_TARGETS(bam_bai_ch.combine(ch_capture_targets), fasta, [])
+        TARGET_QC(
+            bam_bai_ch
+                .join(MOSDEPTH_TARGETS.out.regions_bed)
+                .join(MOSDEPTH_TARGETS.out.thresholds_bed),
+            ch_capture_targets,
+            ch_capture_padded)
+        st_mosdepth_targets = branchStatus(ch_samples, MOSDEPTH_TARGETS.out.thresholds_bed, 'qc', 'MOSDEPTH_TARGETS')
+        ch_branch_status = ch_branch_status
+            .mix(st_mosdepth_targets)
+            .mix(branchStatus(ch_samples, TARGET_QC.out.summary, 'qc', 'TARGET_QC', [st_mosdepth_targets]))
+    }
+
     // A configured BED that does not exist fails the branches that read it (sv: sawfish,
     // repeats: TRGT ploidy), never the run (owner rule R3, FAILURE_MODEL.md 3.1.4).
     def expected_cn_xx_bed = file(params.expected_cn_xx ?: "${projectDir}/assets/sawfish/expected_cn/expected_cn.hg38.XX.bed")
@@ -254,6 +307,23 @@ workflow PACVAR {
             }
         ch_karyotype = ch_karyotype_given.map { meta, karyotype -> [meta, karyotype ?: 'XX'] }
         ch_karyotype_source = ch_karyotype_given.map { meta, karyotype -> [meta, karyotype ? 'samplesheet' : 'default_xx_undetermined'] }
+    }
+    else if (capture) {
+        // Lidya --assay capture: whole-chromosome depth says nothing about sex on a panel, so
+        // INFER_SEX does not run and --sex (required) is the karyotype of every sample. A
+        // sample sheet karyotype / sex that disagrees with it stops the run (never a guess).
+        def capture_sex_to_karyotype = ['MALE': 'XY', 'M': 'XY', 'XY': 'XY', 'FEMALE': 'XX', 'F': 'XX', 'XX': 'XX']
+        ch_karyotype = bam_bai_ch.map { meta, _bam, _bai ->
+            def given = capture_sex_to_karyotype[(meta.karyotype ?: '').toString().toUpperCase()] ?:
+                capture_sex_to_karyotype[(meta.sex ?: '').toString().toUpperCase()]
+            if (given && given != params.sex) {
+                error("Sample ${meta.id}: sample sheet karyotype/sex ${given} disagrees with --sex ${params.sex}")
+            }
+            [meta, params.sex]
+        }
+        ch_karyotype_source = ch_karyotype.map { meta, _karyotype -> [meta, 'sex_parameter'] }
+        ch_branch_status = ch_branch_status.mix(branchNotRequested(ch_samples, 'karyotype', 'INFER_SEX',
+            capture_off("sex is not inferred from panel coverage; karyotype ${params.sex} from --sex")))
     }
     else {
         INFER_SEX(MOSDEPTH.out.summary_txt, params.max_norm_female_chry_depth)
@@ -306,7 +376,7 @@ workflow PACVAR {
         // TRGT reads the XX / XY BED as its ploidy BED (must match --karyotype)
         trgt_config_error = ploidy_config_error
     }
-    if (trgt_config_error && (!params.skip_trgt || params.workflow == 'repeat')) {
+    if (!capture && trgt_config_error && (!params.skip_trgt || params.workflow == 'repeat')) {
         log.warn("TRGT not run (repeats branch failed): ${trgt_config_error}")
     }
     def trgt_catalog_ch = channel.value([[id: trgt_catalog_file.name, genome_wide: trgt_catalog_file != shipped_trgt_catalog], trgt_catalog_file])
@@ -337,7 +407,7 @@ workflow PACVAR {
                         : source == 'default_xx_undetermined'
                             ? 'ploidy: diploid chrX/chrY (karyotype undetermined: no sample sheet value and no coverage call; haploid calling needs a known XY karyotype)'
                             : "ploidy: diploid chrX/chrY (karyotype XX, source ${source})"
-                [meta, note.toString()]
+                [meta, capture ? "${note}; regions: --targets + ${params.target_padding} bp padding".toString() : note.toString()]
             }
             ch_snv_ploidy
                 .filter { _meta, note -> note.contains('undetermined') }
@@ -356,7 +426,8 @@ workflow PACVAR {
                 dict,
                 dbsnp,
                 dbsnp_tbi,
-                intervals,
+                // --assay capture: DeepVariant on the targets + padding (SMRT Link Target Enrichment)
+                capture ? ch_capture_padded.map { bed -> [[id: 'targets_padded'], bed] } : intervals,
                 ch_karyotype,
                 channel.value([[id: 'par_regions'], dv_par_bed_file]))
 
@@ -400,7 +471,8 @@ workflow PACVAR {
                 else if (ploidy_config_error) {
                     sv_config_missing << ploidy_config_error
                 }
-                if (params.cnv_excluded_regions && !file(params.cnv_excluded_regions).exists()) {
+                // --assay capture runs sawfish with --disable-cnv: no CNV excluded regions
+                if (!capture && params.cnv_excluded_regions && !file(params.cnv_excluded_regions).exists()) {
                     sv_config_missing << "CNV excluded regions not found: ${params.cnv_excluded_regions}".toString()
                 }
             }
@@ -436,7 +508,9 @@ workflow PACVAR {
                 fasta_fai,
                 ch_expected_cn,
                 sv_input_maf_ch,
-                cnv_excluded_regions)
+                capture ? channel.value([[:], []]) : cnv_excluded_regions,
+                // --assay capture: SV calls kept where they overlap the padded targets
+                capture ? ch_capture_padded : [])
 
             ch_versions = ch_versions.mix(BAM_SV_VARIANT_CALLING.out.versions)
 
@@ -447,6 +521,10 @@ workflow PACVAR {
                 : branchStatus(ch_samples, BAM_SV_VARIANT_CALLING.out.vcf_ch, 'sv',
                     params.sv_caller == 'sawfish' ? 'SAWFISH_JOINTCALL' : 'PBSV_CALL',
                     (params.sv_caller == 'sawfish' && !params.skip_snp) ? [st_snv] : [])
+            if (capture) {
+                st_sv = branchStatusNote(st_sv,
+                    "assay capture: ${params.sv_caller == 'sawfish' ? 'sawfish --disable-cnv (no copy-number calls); ' : ''}calls kept where they overlap --targets + ${params.target_padding} bp".toString())
+            }
         }
         else {
             st_sv = branchNotRequested(ch_samples, 'sv', 'SAWFISH_JOINTCALL', '--skip_sv')
@@ -462,7 +540,7 @@ workflow PACVAR {
         // Optional: retried once, then ignored (conf/modules.config); the result per sample is
         // in optional_failures.tsv, with one paraphase_region row per region Paraphase logged as
         // "Gene processing failed for" (it exits 0 when a single region panics, as in the WDL).
-        if (!params.skip_paraphase) {
+        if (!capture && !params.skip_paraphase) {
             PARAPHASE(
                 bam_bai_ch,
                 fasta_with_fai_ch,
@@ -482,8 +560,9 @@ workflow PACVAR {
                 .mix(ch_paraphase_regions.map { meta, line -> [meta, 'paralogs_region', 'PARAPHASE', 'failed', '', line] })
         }
         else {
-            ch_optional_status = ch_optional_status.mix(optionalStepNotRun(ch_samples, 'paraphase', '--skip_paraphase'))
-            ch_branch_status = ch_branch_status.mix(branchNotRequested(ch_samples, 'paralogs', 'PARAPHASE', '--skip_paraphase'))
+            def paraphase_off = capture ? capture_off('Paraphase on capture data needs --targeted and a panel-matched region config; none is set up yet') : '--skip_paraphase'
+            ch_optional_status = ch_optional_status.mix(optionalStepNotRun(ch_samples, 'paraphase', paraphase_off))
+            ch_branch_status = ch_branch_status.mix(branchNotRequested(ch_samples, 'paralogs', 'PARAPHASE', paraphase_off))
         }
 
         //
@@ -491,7 +570,7 @@ workflow PACVAR {
         // HiFi-human-WGS-WDL v4.1.0: on the plain aligned BAM; the reference must contain chrM.
         // Published under <outdir>/mito/.
         //
-        if (!params.skip_mitorsaw) {
+        if (!capture && !params.skip_mitorsaw) {
             MITORSAW_HAPLOTYPE(
                 bam_bai_ch,
                 fasta_with_fai_ch,
@@ -502,8 +581,9 @@ workflow PACVAR {
             ch_branch_status = ch_branch_status.mix(branchStatus(ch_samples, MITORSAW_HAPLOTYPE.out.vcf, 'mito', 'MITORSAW_HAPLOTYPE'))
         }
         else {
-            ch_optional_status = ch_optional_status.mix(optionalStepNotRun(ch_samples, 'mitorsaw', '--skip_mitorsaw'))
-            ch_branch_status = ch_branch_status.mix(branchNotRequested(ch_samples, 'mito', 'MITORSAW_HAPLOTYPE', '--skip_mitorsaw'))
+            def mitorsaw_off = capture ? capture_off('MitorSaw is a whole-genome mtDNA caller (heteroplasmy, NUMT remapping); a panel MT-RNR1 target is typed from the SNV calls by pb-StarPhase / PharmCAT') : '--skip_mitorsaw'
+            ch_optional_status = ch_optional_status.mix(optionalStepNotRun(ch_samples, 'mitorsaw', mitorsaw_off))
+            ch_branch_status = ch_branch_status.mix(branchNotRequested(ch_samples, 'mito', 'MITORSAW_HAPLOTYPE', mitorsaw_off))
         }
 
         //
@@ -514,7 +594,7 @@ workflow PACVAR {
         // per sample and target is in optional_failures.tsv. Published under
         // <outdir>/repeats/kivvi/.
         //
-        if (!params.skip_kivvi) {
+        if (!capture && !params.skip_kivvi) {
             KIVVI_KIV2(bam_bai_ch, 'kiv2')
             KIVVI_D4Z4(bam_bai_ch, 'd4z4')
 
@@ -536,12 +616,13 @@ workflow PACVAR {
                 .mix(kivviBranchCoverageNote(branchStatus(ch_samples, ch_kivvi_vcf.filter { row -> row[1] == 'd4z4' }, 'kivvi_d4z4', 'KIVVI_D4Z4'), ch_mean_cov, 30))
         }
         else {
+            def kivvi_off = capture ? capture_off('Kivvi needs 25-30x whole-genome depth at LPA KIV-2 / D4Z4') : '--skip_kivvi'
             ch_optional_status = ch_optional_status
-                .mix(optionalStepNotRun(ch_samples, 'kivvi_kiv2', '--skip_kivvi'))
-                .mix(optionalStepNotRun(ch_samples, 'kivvi_d4z4', '--skip_kivvi'))
+                .mix(optionalStepNotRun(ch_samples, 'kivvi_kiv2', kivvi_off))
+                .mix(optionalStepNotRun(ch_samples, 'kivvi_d4z4', kivvi_off))
             ch_branch_status = ch_branch_status
-                .mix(branchNotRequested(ch_samples, 'kivvi_kiv2', 'KIVVI_KIV2', '--skip_kivvi'))
-                .mix(branchNotRequested(ch_samples, 'kivvi_d4z4', 'KIVVI_D4Z4', '--skip_kivvi'))
+                .mix(branchNotRequested(ch_samples, 'kivvi_kiv2', 'KIVVI_KIV2', kivvi_off))
+                .mix(branchNotRequested(ch_samples, 'kivvi_d4z4', 'KIVVI_D4Z4', kivvi_off))
         }
 
         // Lidya (FAILURE_MODEL.md O-F4): --skip_phase is forbidden in the k8s (Genesus) profile.
@@ -555,7 +636,7 @@ workflow PACVAR {
         // (--skip_phase); the status rows say so. A HiPhase FAILURE never falls back to the
         // unphased BAM: those steps are then blocked by `phasing`.
         def unphased_note = hiphase_enabled ? '' : 'unphased by configuration (--skip_phase)'
-        if (!params.skip_trgt && !hiphase_enabled) {
+        if (!capture && !params.skip_trgt && !hiphase_enabled) {
             log.warn("TRGT runs without HiPhase (--skip_phase, or no SNV and no SV calls): the spanning reads carry no haplotags, so the dropout check reports PhasingDropout at every covered diploid locus and every call at those loci in repeats/<id>.disease_loci.tsv becomes no_call (strict dropout rule). Keep phasing on for the repeats panel.")
         }
         if (hiphase_enabled) {
@@ -658,7 +739,11 @@ workflow PACVAR {
             ch_branch_status = ch_branch_status.mix(branchStatus(ch_samples, VCF_ANNOTATE_ENSEMBLVEP_SV.out.vcf_tbi.map { row -> [row[0] - row[0].subMap('file_name'), row[1]] }, 'vep_sv', 'ENSEMBLVEP_VEP', [st_sv] + phasing_upstream))
         }
 
-        if (!params.skip_hificnv) {
+        if (capture) {
+            ch_branch_status = ch_branch_status.mix(branchNotRequested(ch_samples, 'hificnv', 'HIFICNV',
+                capture_off('depth-based copy number assumes whole-genome coverage')))
+        }
+        else if (!params.skip_hificnv) {
             // Use phased alignments and phased SNV calls for minor-allele-frequency information  when HiPhase ran.
             if (hiphase_enabled && !params.skip_snp) {
                 cnv_input_bam_bai_maf_ch = phased_bam_bai_ch
@@ -712,7 +797,11 @@ workflow PACVAR {
         }
 
         // CpG methylation scoring with pbcpgtools
-        if (!params.skip_cpg) {
+        if (capture) {
+            ch_branch_status = ch_branch_status.mix(branchNotRequested(ch_samples, 'pbcpgtools', 'PBCPGTOOLS_ALIGNEDBAMTOCPGSCORES',
+                capture_off(capture_methylation_reason)))
+        }
+        else if (!params.skip_cpg) {
             cpg_bam_bai_ch = hiphase_enabled ? phased_bam_bai_ch : bam_bai_ch
 
             // Call pbcpgtools alignedbamtocpgscores
@@ -737,7 +826,7 @@ workflow PACVAR {
         // pileup succeeded. Published under <outdir>/methbat/.
         //
         def methbat_regions_file = file(params.methbat_regions ?: "${projectDir}/assets/methbat/cpgIslandExt.sorted.hg38.tsv")
-        if (!params.skip_methbat && !methbat_regions_file.exists()) {
+        if (!capture && !params.skip_methbat && !methbat_regions_file.exists()) {
             // a configured input that does not exist fails the branch, not the run
             log.warn("MethBat not run (methylation branch failed): regions file ${methbat_regions_file} not found")
             def methbat_missing = "MethBat regions not found: ${methbat_regions_file}".toString()
@@ -747,7 +836,7 @@ workflow PACVAR {
             ch_optional_status = ch_optional_status
                 .mix(ch_samples.map { meta -> [meta, 'methbat_pileup', 'failed', methbat_missing] })
         }
-        else if (!params.skip_methbat) {
+        else if (!capture && !params.skip_methbat) {
             // HiPhase failed: no sample in phased_bam_bai_ch, so MethBat does not run (blocked)
             methbat_bam_bai_ch = hiphase_enabled ? phased_bam_bai_ch : bam_bai_ch
 
@@ -776,12 +865,13 @@ workflow PACVAR {
                 .mix(branchStatus(ch_samples, METHBAT_PROFILE.out.profile, 'methylation_profile', 'METHBAT_PROFILE', [st_methylation]))
         }
         else {
+            def methbat_off = capture ? capture_off(capture_methylation_reason) : '--skip_methbat'
             ch_optional_status = ch_optional_status
-                .mix(optionalStepNotRun(ch_samples, 'methbat_pileup', '--skip_methbat'))
-                .mix(optionalStepNotRun(ch_samples, 'methbat_profile', '--skip_methbat'))
+                .mix(optionalStepNotRun(ch_samples, 'methbat_pileup', methbat_off))
+                .mix(optionalStepNotRun(ch_samples, 'methbat_profile', methbat_off))
             ch_branch_status = ch_branch_status
-                .mix(branchNotRequested(ch_samples, 'methylation', 'METHBAT_PILEUP', '--skip_methbat'))
-                .mix(branchNotRequested(ch_samples, 'methylation_profile', 'METHBAT_PROFILE', '--skip_methbat'))
+                .mix(branchNotRequested(ch_samples, 'methylation', 'METHBAT_PILEUP', methbat_off))
+                .mix(branchNotRequested(ch_samples, 'methylation_profile', 'METHBAT_PROFILE', methbat_off))
         }
 
         //
@@ -790,14 +880,14 @@ workflow PACVAR {
         // per-sample disease-locus table and plots of the genotyped disease loci.
         // Published under <outdir>/repeats/.
         //
-        if (!params.skip_trgt && trgt_config_error) {
+        if (!capture && !params.skip_trgt && trgt_config_error) {
             ch_optional_status = ch_optional_status
                 .mix(ch_samples.map { meta -> [meta, 'trgt_catalog', 'failed', trgt_config_error] })
             ch_branch_status = ch_branch_status
                 .mix(branchConfigFailed(ch_samples, 'repeats', 'TRGT_GENOTYPE', trgt_config_error))
                 .mix(ch_samples.map { meta -> [meta, 'repeats_plots', 'TRGT_PLOT', 'blocked', 'repeats', 'not run: input branch repeats did not finish'] })
         }
-        else if (!params.skip_trgt) {
+        else if (!capture && !params.skip_trgt) {
             // HiPhase failed: no sample in phased_bam_bai_ch, so TRGT does not run (blocked)
             trgt_bam_bai_ch = hiphase_enabled ? phased_bam_bai_ch : bam_bai_ch
 
@@ -823,12 +913,13 @@ workflow PACVAR {
                     REPEAT_CHARACTERIZATION.out.no_plot, 'ok', 'no disease locus genotyped: nothing to plot'))
         }
         else {
+            def trgt_off = capture ? capture_off('PacBio gives no TRGT guidance for hybrid capture and the genome-wide catalog loci are mostly off-panel') : '--skip_trgt'
             ch_optional_status = ch_optional_status
-                .mix(optionalStepNotRun(ch_samples, 'trgt_dropouts', '--skip_trgt'))
-                .mix(optionalStepNotRun(ch_samples, 'trgt_plot', '--skip_trgt'))
+                .mix(optionalStepNotRun(ch_samples, 'trgt_dropouts', trgt_off))
+                .mix(optionalStepNotRun(ch_samples, 'trgt_plot', trgt_off))
             ch_branch_status = ch_branch_status
-                .mix(branchNotRequested(ch_samples, 'repeats', 'TRGT_GENOTYPE', '--skip_trgt'))
-                .mix(branchNotRequested(ch_samples, 'repeats_plots', 'TRGT_PLOT', '--skip_trgt'))
+                .mix(branchNotRequested(ch_samples, 'repeats', 'TRGT_GENOTYPE', trgt_off))
+                .mix(branchNotRequested(ch_samples, 'repeats_plots', 'TRGT_PLOT', trgt_off))
         }
 
         //
@@ -973,7 +1064,11 @@ workflow PACVAR {
                 .mix(branchNotRequested(ch_samples, 'pgx_pharmcat', 'PHARMCAT', params.skip_pharmcat ? '--skip_pharmcat' : "pb-StarPhase not requested (${starphase_not_run})".toString()))
         }
 
-        if (!params.skip_fiberseq) {
+        if (capture && !params.skip_fiberseq) {
+            ch_branch_status = ch_branch_status.mix(branchNotRequested(ch_samples, 'fibertools', 'FIBERTOOLSRS_EXTRACT_NUC',
+                capture_off(capture_methylation_reason)))
+        }
+        else if (!params.skip_fiberseq) {
             fiberseq_bam_ch = hiphase_enabled ? HIPHASE.out.bams : ordered_bam_ch
 
             BAM_M6A_ADDNUCLEOSOMES_FIBERTOOLS(

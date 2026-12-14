@@ -262,6 +262,43 @@ check uses the haplotags HiPhase writes on the reads. With `--skip_phase` every 
 diploid disease locus is a `PhasingDropout` and becomes `no_call` (strict dropout rule), and the pipeline warns at startup. Keep phasing on
 whenever the repeats panel is used.
 
+### Hybrid capture (`--assay capture`)
+
+Lidya addition. `--assay capture` runs the WGS workflow on HiFi data from a hybrid capture
+panel (Twist Alliance Long Read PGx, Twist Dark Genes, Agilent and similar probe panels with
+post-capture PCR), following PacBio's SMRT Link "Target Enrichment" application and the
+pb-StarPhase / sawfish user guides. The default is `--assay wgs`, which leaves the WGS run as it
+was. Required with `capture`:
+
+- `--targets <panel.bed>`: the panel target BED (primary contigs only). It is checked against
+  the reference `.fai`; any malformed line, unknown or non-primary contig, or an empty BED stops
+  the run with the line numbers. Overlapping targets are merged.
+- `--sex XX` or `--sex XY`: whole-chromosome depth does not tell sex on a panel, so it is not
+  inferred. A sample sheet `karyotype` / `sex` that disagrees stops the run.
+- `--target_padding` (default 3000, the SMRT Link default) pads each target for DeepVariant and
+  the SV filter.
+
+`--intervals`, `--workflow repeat`, and `--targets` / `--sex` without `--assay capture` are
+refused at launch.
+
+| Step | WGS (`--assay wgs`) | Hybrid capture (`--assay capture`) |
+|---|---|---|
+| PCR duplicates | not marked | pbmarkdup 1.2.0 `--cross-library` on the reads before pbmm2 (an aligned upload is first turned back into its primary reads); pbmm2 keeps the flag |
+| pbmm2 | `--preset HIFI` | same |
+| DeepVariant | genome-wide, PACBIO model | PACBIO model, `--regions` = targets + padding |
+| sawfish | SV + CNV | `--disable-cnv` (the CNV GC-bias / depth model needs WGS); calls kept where the record overlaps targets + padding |
+| HiPhase | SNV + SV | same |
+| pb-StarPhase | default | `--infer-connections --normalize-d6-only` (pb-StarPhase guide for targeted CYP2D6) |
+| PGx coverage gate, PharmCAT | as WGS | same (duplicate reads are not counted) |
+| Coverage QC | mosdepth (MultiQC) | plus `target_qc/<sample>.target_qc.tsv` and `.target_coverage.tsv` |
+| Sex | inferred from chrY depth | `--sex` |
+| TRGT, Kivvi, MitorSaw, Paraphase, HiFiCNV, MethBat, pb-CpG-tools, fibertools | as configured | not run: rows `not_requested`, detail `not run for this assay (--assay capture): <reason>` in `branch_status.tsv` |
+
+Methylation is off because post-capture PCR copies are unmethylated: Revio / Vega reads still
+carry MM/ML tags, which are ignored. Paraphase is off until a panel-matched `--targeted` config
+exists. The image `quay.io/biocontainers/pbmarkdup:1.2.0--h9ee0642_0` must be mirrored to SWR
+(`mirror_images_to_swr.sh`) before `-profile k8s` runs capture data.
+
 ### Updating the pipeline
 
 When you run the above command, Nextflow automatically pulls the pipeline code from GitHub and stores it as a cached version. When running the pipeline after this, it will always use the cached version if available - even if the pipeline has been updated since. To make sure that you're running the latest version of the pipeline, make sure that you regularly update the cached version of the pipeline:

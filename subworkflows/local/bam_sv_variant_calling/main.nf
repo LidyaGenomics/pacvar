@@ -17,6 +17,7 @@ workflow BAM_SV_VARIANT_CALLING {
     expected_cn             // tuple val(meta), path(bed) per sample (XX or XY BED) - for SAWFISH
     maf_vcf                 // tuple val(meta), path(vcf) per sample, [] when none - for SAWFISH
     cnv_excluded_regions    // tuple val(meta), path(bed) - for SAWFISH
+    sv_targets              // path(bed) or [] - --assay capture: keep calls on the padded targets
 
 
     main:
@@ -94,7 +95,10 @@ workflow BAM_SV_VARIANT_CALLING {
     // annotation handles primary contigs only. --targets streams, no index needed.
     // The result is published to <outdir>/sv/<id>.sv.vcf.gz whatever the caller: the
     // one path pacbio_service reads.
-    BCFTOOLS_VIEW(ch_raw_sv_vcf.map { meta, vcf -> [ meta, vcf, [] ] }, [], [], [])
+    // --assay capture: sv_targets is the padded target BED (primary contigs only) and the
+    // records that overlap it are kept (--targets-file, --targets-overlap record in
+    // conf/modules.config); WGS passes [] and keeps the contig list.
+    BCFTOOLS_VIEW(ch_raw_sv_vcf.map { meta, vcf -> [ meta, vcf, [] ] }, [], sv_targets, [])
     BCFTOOLS_INDEX(BCFTOOLS_VIEW.out.vcf)
 
     vcf_ch = BCFTOOLS_VIEW.out.vcf.join(BCFTOOLS_INDEX.out.index)
