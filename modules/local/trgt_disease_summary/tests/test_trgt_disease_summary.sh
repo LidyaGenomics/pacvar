@@ -58,6 +58,12 @@ check CHNG3_MIR7-2 status no_call
 check ADTKD_MUC1 status no_call
 check ADTKD_MUC1 flags motif_dependent_review,range_not_defined
 check SCA1_ATXN1 status normal
+# CCD_RUNX2: MOTIFS=CAG,GCN, pathogenic GCN (polyalanine). Only the GCN tract counts (17,
+# normal); the CAG tract before it is a different codon and must not be added (it gave 36,
+# a false full mutation, on HG002 2026-12-15).
+check CCD_RUNX2 allele1_repeat_count 17
+check CCD_RUNX2 allele2_repeat_count 17
+check CCD_RUNX2 status normal
 check SCA1_ATXN1 flags matched_by_coordinates
 check FRDA_FXN status no_call
 check FRDA_FXN flags no_genotype
@@ -111,7 +117,7 @@ check SCA2_ATXN2 status full_mutation
 check SCA2_ATXN2 flags ""
 
 plot_ids=$(cat "$OUT/S1.disease_loci.plot_ids.txt")
-want_ids="OPDM5_ABCD3,ADTKD_MUC1,HD_HTT,CANVAS_RFC1,OLD_SCA1_ID,CHNG3_MIR7-2,DM1_DMPK,SBMA_AR,FXS_FMR1,SCA6_CACNA1A,SCA7_ATXN7,DM2_CNBP,FTDALS1_C9orf72,GDPAG_GLS,SCA2_ATXN2,HSAN-VIII_PRDM12,FRAXE_AFF2"
+want_ids="OPDM5_ABCD3,ADTKD_MUC1,HD_HTT,CANVAS_RFC1,OLD_SCA1_ID,CCD_RUNX2,CHNG3_MIR7-2,DM1_DMPK,SBMA_AR,FXS_FMR1,SCA6_CACNA1A,SCA7_ATXN7,DM2_CNBP,FTDALS1_C9orf72,GDPAG_GLS,SCA2_ATXN2,HSAN-VIII_PRDM12,FRAXE_AFF2"
 # order follows the thresholds TSV; compare as sets
 if [ "$(tr ',' '\n' <<< "$plot_ids" | sort)" == "$(tr ',' '\n' <<< "$want_ids" | sort)" ]; then
     echo "ok   plot ids"
