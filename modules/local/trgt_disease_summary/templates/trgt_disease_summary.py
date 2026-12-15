@@ -132,16 +132,20 @@ def open_text(path):
 
 
 def motif_match(a, b):
-    """True when b equals a rotation of a; N in either motif matches any base."""
+    """True when b is the same repeat unit as a: b equals a rotation of a (the same unit read
+    in another phase, e.g. GAA and AAG), or b matches a base for base with N in either motif
+    matching any base (e.g. GCN and GCC). Rotation and N are never combined: N stands for one
+    codon position, and rotating it lets a different codon match (CNG, a rotation of the
+    polyalanine GCN, matched the polyglutamine CAG next to it at RUNX2, and the two tracts
+    were added up into a false full mutation)."""
     a = a.upper()
     b = b.upper()
     if not a or len(a) != len(b):
         return False
     for shift in range(len(a)):
-        rot = a[shift:] + a[:shift]
-        if all(x == y or x == "N" or y == "N" for x, y in zip(rot, b)):
+        if a[shift:] + a[:shift] == b:
             return True
-    return False
+    return all(x == y or x == "N" or y == "N" for x, y in zip(a, b))
 
 
 def read_thresholds(path):
