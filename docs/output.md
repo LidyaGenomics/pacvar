@@ -511,6 +511,19 @@ gated: their calls, deletions and `NO_READS` no-calls are StarPhase's own, uncha
 failure (a StarPhase gene in neither asset file, a missing mosdepth region) fails `pgx`, and
 `pgx_pharmcat` is then blocked; no StarPhase result is delivered without its gate file.
 
+**`--assay capture`.** A capture panel targets selected exons and sites of a PGx gene, not the
+whole gene span, so the whole-gene breadth condition would fail every partly targeted gene
+(DPYD, CFTR, CACNA1S on the Twist PGx panel) however deep the panel coverage is. With
+`--assay capture` the gate judges each gene over the panel targets inside it instead:
+`PGX_PANEL_REGIONS` clips the `--targets` intervals (as given, merged, without
+`--target_padding`) to each gated gene span, `MOSDEPTH_PGX` measures those intervals, and the
+gate applies the same thresholds to them (mean depth is the length-weighted mean over the
+targets; the fraction is over their bases). Variants outside the targets are not assessed by a
+panel at all, which the target QC and the gene's coverage basis make visible. A gated gene
+without any panel target is **not callable** ("not on the panel: no panel target in this
+gene"), never a reference call. A panel whose targets miss every gated gene fails
+`PGX_PANEL_REGIONS` (and the `pgx` branch).
+
 <details markdown="1">
 <summary>Output files</summary>
 
@@ -520,6 +533,10 @@ failure (a StarPhase gene in neither asset file, a missing mosdepth region) fail
     `fraction_at_min_depth`, the three thresholds used (`min_mean_depth`, `min_depth`,
     `min_fraction`), `callable` (`yes`, `no`, `not_gated`) and `reason` (`.` when callable; the
     failed conditions with their numbers; the not-gated reason)
+    With `--assay capture` three more columns: `coverage_basis` (`panel targets in the gene`),
+    `panel_targets` (targets inside the gene) and `panel_target_bp` (bases judged); `mean_depth`
+    and `fraction_at_min_depth` are then over those bases, while `start`, `end` and `length_bp`
+    stay the gene span. The WGS file keeps the 12 columns above.
 
 </details>
 

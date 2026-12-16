@@ -358,7 +358,7 @@ def failedTaskBranch(String full) {
         [/^KIVVI_D4Z4$/, 'kivvi_d4z4'],
         [/^PARAPHASE$/, 'paralogs'],
         [/^MITORSAW_HAPLOTYPE$/, 'mito'],
-        [/^(PBSTARPHASE_DIPLOTYPE|MOSDEPTH_PGX|PGX_COVERAGE_GATE)$/, 'pgx'],
+        [/^(PBSTARPHASE_DIPLOTYPE|PGX_PANEL_REGIONS|MOSDEPTH_PGX|PGX_COVERAGE_GATE)$/, 'pgx'],
         [/^PHARMCAT$/, 'pgx_pharmcat'],
         [/^(FASTQC|SAMTOOLS_STATS|SAMTOOLS_FLAGSTAT|BCFTOOLS_STATS|MULTIQC|MOSDEPTH_TARGETS|TARGET_QC)$/, 'qc'],
     ]

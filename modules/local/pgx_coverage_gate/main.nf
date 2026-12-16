@@ -7,6 +7,10 @@
 // under <outdir>/pgx/. PHARMCAT leaves the not-callable genes out of its outside calls, and
 // libra shows them as not assessable. Logic in templates/pgx_coverage_gate.py (unit test in
 // tests/). A StarPhase gene in neither asset file fails the step (and the pgx branch).
+// basis: whole_gene (WGS, panel_regions []) or panel_targets (--assay capture): each gene is
+// judged over the panel targets inside it (PGX_PANEL_REGIONS), the same thresholds, and the
+// TSV gets the columns coverage_basis, panel_targets and panel_target_bp; a gated gene with
+// no panel target is not callable ("not on the panel").
 process PGX_COVERAGE_GATE {
     tag "$meta.id"
     label 'process_single'
@@ -20,6 +24,8 @@ process PGX_COVERAGE_GATE {
     val(min_mean_depth)
     val(min_depth)
     val(min_fraction)
+    val(basis)
+    path(panel_regions)
 
     output:
     tuple val(meta), path("*.pgx_coverage.tsv"), emit: tsv
@@ -37,7 +43,7 @@ process PGX_COVERAGE_GATE {
     stub:
     prefix = task.ext.prefix ?: "${meta.id}"
     """
-    printf 'gene\\tchrom\\tstart\\tend\\tlength_bp\\tmean_depth\\tfraction_at_min_depth\\tmin_mean_depth\\tmin_depth\\tmin_fraction\\tcallable\\treason\\n' > ${prefix}.pgx_coverage.tsv
+    printf 'gene\\tchrom\\tstart\\tend\\tlength_bp\\tmean_depth\\tfraction_at_min_depth\\tmin_mean_depth\\tmin_depth\\tmin_fraction\\tcallable\\treason${basis == 'panel_targets' ? '\\tcoverage_basis\\tpanel_targets\\tpanel_target_bp' : ''}\\n' > ${prefix}.pgx_coverage.tsv
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
         python: stub

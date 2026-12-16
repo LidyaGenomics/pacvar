@@ -63,6 +63,7 @@ include { PBSTARPHASE_DIPLOTYPE                                   } from '../mod
 include { PHARMCAT                                                } from '../modules/local/pharmcat/main'
 include { MOSDEPTH as MOSDEPTH_PGX                                } from '../modules/nf-core/mosdepth/main'
 include { PGX_COVERAGE_GATE                                       } from '../modules/local/pgx_coverage_gate/main'
+include { PGX_PANEL_REGIONS                                       } from '../modules/local/pgx_panel_regions/main'
 include { MITORSAW_HAPLOTYPE                                      } from '../modules/nf-core/mitorsaw/haplotype/main'
 include { KIVVI as KIVVI_KIV2                                     } from '../modules/nf-core/kivvi/main'
 include { KIVVI as KIVVI_D4Z4                                     } from '../modules/nf-core/kivvi/main'
@@ -1002,8 +1003,23 @@ workflow PACVAR {
             // branch: pgx is ok only with the gate file, so no StarPhase result is delivered
             // without it. PharmCAT leaves the not-callable genes out of its outside calls.
             //
+            // --assay capture: a panel targets parts of each PGx gene, so the gate judges each
+            // gene over the panel targets inside it (PGX_PANEL_REGIONS, unpadded targets),
+            // with the same thresholds; the gate TSV says so (coverage_basis, panel_targets,
+            // panel_target_bp) and a gene without a panel target is not callable.
+            //
+            def pgx_genes_bed = file("${projectDir}/assets/pgx/starphase_genes.hg38.bed", checkIfExists: true)
+            if (capture) {
+                PGX_PANEL_REGIONS(pgx_genes_bed, ch_capture_targets)
+                pgx_gate_regions = PGX_PANEL_REGIONS.out.bed
+                pgx_gate_basis   = 'panel_targets'
+            }
+            else {
+                pgx_gate_regions = channel.value(pgx_genes_bed)
+                pgx_gate_basis   = 'whole_gene'
+            }
             MOSDEPTH_PGX(
-                phased_bam_bai_ch.map { meta, bam, bai -> [meta, bam, bai, file("${projectDir}/assets/pgx/starphase_genes.hg38.bed", checkIfExists: true)] },
+                phased_bam_bai_ch.combine(pgx_gate_regions),
                 fasta,
                 []
             )
@@ -1011,11 +1027,13 @@ workflow PACVAR {
                 PBSTARPHASE_DIPLOTYPE.out.json
                     .join(MOSDEPTH_PGX.out.regions_bed)
                     .join(MOSDEPTH_PGX.out.thresholds_bed),
-                file("${projectDir}/assets/pgx/starphase_genes.hg38.bed", checkIfExists: true),
+                pgx_genes_bed,
                 file("${projectDir}/assets/pgx/starphase_genes_not_gated.tsv", checkIfExists: true),
                 params.pgx_min_mean_depth,
                 params.pgx_min_depth,
-                params.pgx_min_fraction
+                params.pgx_min_fraction,
+                pgx_gate_basis,
+                capture ? PGX_PANEL_REGIONS.out.bed : []
             )
             st_pgx = branchStatus(ch_samples, PGX_COVERAGE_GATE.out.tsv, 'pgx', 'PBSTARPHASE_DIPLOTYPE',
                 [st_phasing, st_sv])
